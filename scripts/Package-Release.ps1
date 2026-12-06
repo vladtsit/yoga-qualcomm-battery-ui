@@ -14,7 +14,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $staging = Join-Path $output 'staging'
-$packageName = "YogaBatteryTray-$Version-win-arm64"
+$packageName = "YogaBatteryControl-$Version-win-arm64"
 $zip = Join-Path $output "$packageName.zip"
 $checksum = Join-Path $output 'SHA256SUMS'
 
@@ -24,7 +24,7 @@ if (Test-Path -LiteralPath $staging) {
 [IO.Directory]::CreateDirectory($staging) | Out-Null
 [IO.Directory]::CreateDirectory($output) | Out-Null
 
-$candidate = Join-Path $build 'Release\YogaBatteryTray.exe'
+$candidate = Join-Path $build 'Release\YogaBatteryControl.exe'
 if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
     throw "ARM64 executable not found at $candidate"
 }

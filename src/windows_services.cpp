@@ -335,7 +335,8 @@ WindowsDiagnosticLog::WindowsDiagnosticLog() {
         nullptr,
         &local_app_data);
     if (FAILED(result) || local_app_data == nullptr) {
-        path_ = L"%LOCALAPPDATA%\\YogaBatteryTray\\YogaBatteryTray.log";
+        path_ =
+            L"%LOCALAPPDATA%\\YogaBatteryControl\\YogaBatteryControl.log";
         last_error_ = static_cast<unsigned long>(HRESULT_CODE(result));
         if (local_app_data != nullptr) {
             CoTaskMemFree(local_app_data);
@@ -343,9 +344,9 @@ WindowsDiagnosticLog::WindowsDiagnosticLog() {
         return;
     }
 
-    directory_ = std::wstring(local_app_data) + L"\\YogaBatteryTray";
+    directory_ = std::wstring(local_app_data) + L"\\YogaBatteryControl";
     CoTaskMemFree(local_app_data);
-    path_ = directory_ + L"\\YogaBatteryTray.log";
+    path_ = directory_ + L"\\YogaBatteryControl.log";
     old_path_ = path_ + L".old";
 }
 
@@ -484,43 +485,62 @@ unsigned long WindowsDiagnosticLog::last_error() const {
 }
 
 UserSettings UserSettingsStore::load() {
-    UserSettings settings;
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            kSettingsKey.data(),
-            0,
-            KEY_READ,
-            &key) != ERROR_SUCCESS) {
+    auto read_key = [](const std::wstring_view key_path) {
+        UserSettings settings;
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                key_path.data(),
+                0,
+                KEY_READ,
+                &key) != ERROR_SUCCESS) {
+            return settings;
+        }
+
+        auto read_dword = [&](const wchar_t* name) {
+            DWORD type = 0;
+            DWORD value = 0;
+            DWORD bytes = sizeof(value);
+            if (RegQueryValueExW(
+                    key,
+                    name,
+                    nullptr,
+                    &type,
+                    reinterpret_cast<BYTE*>(&value),
+                    &bytes) == ERROR_SUCCESS
+                && type == REG_DWORD) {
+                return std::optional<int>(static_cast<int>(value));
+            }
+            return std::optional<int>{};
+        };
+        settings.last_ceiling = read_dword(L"LastCeiling");
+        settings.last_hysteresis = read_dword(L"LastHysteresis");
+        RegCloseKey(key);
+
+        if (!settings.last_ceiling
+            || !settings.last_hysteresis
+            || !validate_supported_charge_values(
+                *settings.last_ceiling,
+                *settings.last_hysteresis).valid) {
+            settings.last_ceiling.reset();
+            settings.last_hysteresis.reset();
+        }
+        return settings;
+    };
+
+    auto settings = read_key(kSettingsKey);
+    if (settings.last_ceiling) {
+        RegDeleteKeyW(HKEY_CURRENT_USER, kLegacySettingsKey.data());
         return settings;
     }
 
-    DWORD type = 0;
-    DWORD value = 0;
-    DWORD bytes = sizeof(value);
-    auto read_dword = [&](const wchar_t* name) {
-        bytes = sizeof(value);
-        if (RegQueryValueExW(
-                key,
-                name,
-                nullptr,
-                &type,
-                reinterpret_cast<BYTE*>(&value),
-                &bytes) == ERROR_SUCCESS
-            && type == REG_DWORD) {
-            return std::optional<int>(static_cast<int>(value));
-        }
-        return std::optional<int>{};
-    };
-    settings.last_ceiling = read_dword(L"LastCeiling");
-    settings.last_hysteresis = read_dword(L"LastHysteresis");
-    RegCloseKey(key);
-
-    if (settings.last_ceiling && settings.last_hysteresis
-        && !validate_supported_charge_values(
-            *settings.last_ceiling, *settings.last_hysteresis).valid) {
-        settings.last_ceiling.reset();
-        settings.last_hysteresis.reset();
+    settings = read_key(kLegacySettingsKey);
+    if (settings.last_ceiling && save(settings)) {
+        RegDeleteKeyW(HKEY_CURRENT_USER, kLegacySettingsKey.data());
+        return settings;
+    }
+    if (!settings.last_ceiling) {
+        RegDeleteKeyW(HKEY_CURRENT_USER, kLegacySettingsKey.data());
     }
     return settings;
 }

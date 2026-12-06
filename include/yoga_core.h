@@ -86,6 +86,11 @@ std::optional<std::size_t> supported_preset_index(int ceiling);
 std::optional<int> supported_preset_ceiling(std::size_t index);
 std::optional<int> parse_positive_decimal(std::wstring_view text);
 std::wstring format_decimal_one_place(double value);
+std::wstring charge_limit_status(
+    std::optional<int> remembered,
+    int pending,
+    bool writing,
+    bool request_failed);
 ChargeRequest make_charge_request(int ceiling, int hysteresis);
 
 enum class BatteryState {

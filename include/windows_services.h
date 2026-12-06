@@ -74,6 +74,8 @@ public:
 
 private:
     static constexpr std::wstring_view kSettingsKey =
+        L"Software\\YogaBatteryControl";
+    static constexpr std::wstring_view kLegacySettingsKey =
         L"Software\\YogaBatteryTray";
 };
 

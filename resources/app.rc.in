@@ -18,11 +18,11 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "vladtsit"
-            VALUE "FileDescription", "Yoga Battery Tray"
+            VALUE "FileDescription", "Yoga Battery Control"
             VALUE "FileVersion", "@YOGA_RELEASE_VERSION@"
-            VALUE "InternalName", "YogaBatteryTray"
-            VALUE "OriginalFilename", "YogaBatteryTray.exe"
-            VALUE "ProductName", "Yoga Battery Tray"
+            VALUE "InternalName", "YogaBatteryControl"
+            VALUE "OriginalFilename", "YogaBatteryControl.exe"
+            VALUE "ProductName", "Yoga Battery Control"
             VALUE "ProductVersion", "@YOGA_RELEASE_VERSION@"
         END
     END

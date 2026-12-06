@@ -3,7 +3,7 @@
   <assemblyIdentity
     version="@YOGA_ASSEMBLY_VERSION@"
     processorArchitecture="*"
-    name="vladtsit.YogaBatteryTray"
+    name="vladtsit.YogaBatteryControl"
     type="win32"/>
   <description>Standalone Yoga 83ED battery telemetry and charge-limit utility.</description>
   <dependency>

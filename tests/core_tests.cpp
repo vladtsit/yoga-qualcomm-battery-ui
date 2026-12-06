@@ -137,6 +137,36 @@ void test_validation_and_request() {
     expect(
         yoga::format_decimal_one_place(0.0) == L"0.0",
         "zero remains 0.0");
+    expect(
+        yoga::charge_limit_status(
+            std::nullopt, 80, false, false)
+            == L"No limit request recorded",
+        "missing remembered request has an honest status");
+    expect(
+        yoga::charge_limit_status(
+            80, 60, false, false)
+            == L"Pending: 60% — press Set limit",
+        "changed slider is pending until Set limit");
+    expect(
+        yoga::charge_limit_status(
+            80, 80, true, false)
+            == L"Setting 80%…",
+        "synchronous request reports Setting");
+    expect(
+        yoga::charge_limit_status(
+            80, 60, false, false)
+            == L"Pending: 60% — press Set limit",
+        "pending state is distinct from remembered state");
+    expect(
+        yoga::charge_limit_status(
+            80, 80, false, false)
+            == L"Last successful request: 80%",
+        "successful save shows remembered limit without Pending");
+    expect(
+        yoga::charge_limit_status(
+            80, 80, false, true)
+            == L"Last successful request unchanged",
+        "failed write reports unchanged remembered state");
 
     expect(
         yoga::validate_supported_charge_values(40, 5).valid,

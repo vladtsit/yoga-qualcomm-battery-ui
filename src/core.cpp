@@ -108,6 +108,28 @@ std::wstring format_decimal_one_place(const double value) {
     return std::format(L"{:.1f}", value);
 }
 
+std::wstring charge_limit_status(
+    const std::optional<int> remembered,
+    const int pending,
+    const bool writing,
+    const bool request_failed) {
+    if (writing) {
+        return std::format(L"Setting {}%…", pending);
+    }
+    if (!remembered) {
+        return L"No limit request recorded";
+    }
+    if (request_failed) {
+        return L"Last successful request unchanged";
+    }
+    if (pending != *remembered) {
+        return std::format(
+            L"Pending: {}% — press Set limit", pending);
+    }
+    return std::format(
+        L"Last successful request: {}%", *remembered);
+}
+
 ChargeRequest make_charge_request(const int ceiling, const int hysteresis) {
     if (!validate_supported_charge_values(ceiling, hysteresis).valid) {
         throw std::invalid_argument("Invalid charge request.");

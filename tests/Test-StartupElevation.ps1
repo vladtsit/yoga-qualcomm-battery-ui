@@ -12,9 +12,21 @@ $repositoryPath = (Resolve-Path -LiteralPath $Repository).Path
 $manifestText = Get-Content -LiteralPath $Manifest -Raw
 $mainText = Get-Content -LiteralPath (Join-Path $repositoryPath 'src\main.cpp') -Raw
 $cmakeText = Get-Content -LiteralPath (Join-Path $repositoryPath 'CMakeLists.txt') -Raw
+$packageText = Get-Content -LiteralPath (
+    Join-Path $repositoryPath 'scripts\Package-Release.ps1') -Raw
 
 if ($manifestText -notmatch 'requestedExecutionLevel level="requireAdministrator"') {
     throw 'The application manifest must require administrator elevation at startup.'
+}
+$hasControlIdentity = $manifestText -match 'name="vladtsit.YogaBatteryControl"'
+$hasLegacyMainName = $mainText -match 'YogaBatteryTray'
+if (-not $hasControlIdentity -or $hasLegacyMainName) {
+    throw 'The standalone product identity must be Yoga Battery Control.'
+}
+$hasControlOutputName = $cmakeText -match 'OUTPUT_NAME "YogaBatteryControl"'
+$hasControlPackageName = $packageText -match 'YogaBatteryControl-\$Version-win-arm64'
+if (-not $hasControlOutputName -or -not $hasControlPackageName) {
+    throw 'The executable and package naming must use Yoga Battery Control.'
 }
 if ($manifestText -match 'requestedExecutionLevel level="asInvoker"') {
     throw 'The application manifest must not retain asInvoker.'

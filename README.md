@@ -1,4 +1,4 @@
-# Yoga Battery
+# Yoga Battery Control
 
 A small native Windows ARM64 standalone utility for reading battery telemetry
 and requesting a charge limit on one strictly matched Lenovo Yoga Slim 7x
@@ -22,6 +22,22 @@ for any claim, damages, or other liability arising from, out of, or in
 connection with the software or its use, including asserted hardware, firmware,
 battery, or battery-charging effects. The [LICENSE](LICENSE) contains the
 controlling terms.
+
+## v0.2.1 name and UI polish
+
+Version 0.2.1 renames the product, executable, package, log, and settings
+namespace to **Yoga Battery Control**. Existing remembered settings from
+`HKCU\Software\YogaBatteryTray` are read once, written under
+`HKCU\Software\YogaBatteryControl`, and the legacy key is then removed. The old
+log folder is not deleted; new logs use
+`%LOCALAPPDATA%\YogaBatteryControl\YogaBatteryControl.log`.
+
+The main surface is simplified to a battery status card and a charge-limit card.
+After dragging the four-stop slider, the state says
+`Pending: 60% — press Set limit`. During the synchronous write it says
+`Setting 60%…`; after successful request and settings save it says
+`Last successful request: 60%`. A failed write restores the remembered thumb
+position and says `Last successful request unchanged`.
 
 ## v0.2.0 standalone security and UX model
 
@@ -118,14 +134,15 @@ numbers have no leading `+`; negative discharging power retains `-`; an actual
 reported zero remains `0.0`.
 
 Privacy-safe diagnostics are stored at
-`%LOCALAPPDATA%\YogaBatteryTray\YogaBatteryTray.log`. The path is resolved with
+`%LOCALAPPDATA%\YogaBatteryControl\YogaBatteryControl.log`. The path is
+resolved with
 the Windows known-folder API so an elevated process uses the interactive user's
 per-user location. **Open log** and the normal window display that path.
 
 The log records timestamps, process/elevation state, selected preset, compatibility
 stages/reasons, Win32/device errors, and exit stages. It does not record serials,
 credentials, full registry dumps, device inventory, or sensitive environment
-data. It rotates at 512 KiB to one `YogaBatteryTray.log.old`. Log failures are
+data. It rotates at 512 KiB to one `YogaBatteryControl.log.old`. Log failures are
 reported explicitly and never cause a failed operation to be presented as a
 success.
 
@@ -136,7 +153,7 @@ A successful request should include `ui.set_limit`, `write.compatibility.passed`
 ## Portable release
 
 Download the ARM64 ZIP, verify `SHA256SUMS`, extract it, and run
-`YogaBatteryTray.exe`. The manifest requests administrator elevation at startup.
+`YogaBatteryControl.exe`. The manifest requests administrator elevation at startup.
 No installer is required.
 
 Release binaries are unsigned. SmartScreen or organizational policy may warn or
@@ -144,9 +161,10 @@ block the executable. Verify the release checksum and follow local policy; do
 not disable security controls. The normal portable app does not add Start with
 Windows behavior.
 
-Per-user settings in `HKCU\Software\YogaBatteryTray` contain only the last
+Per-user settings in `HKCU\Software\YogaBatteryControl` contain only the last
 successfully requested ceiling and hysteresis. No serial numbers, device content,
-credentials, or general device inventory is saved.
+credentials, or general device inventory is saved. Legacy
+`Software\YogaBatteryTray` values are migrated once.
 
 ## Development
 

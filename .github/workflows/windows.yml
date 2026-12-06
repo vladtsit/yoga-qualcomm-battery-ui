@@ -59,7 +59,7 @@ jobs:
       - name: Upload package artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: YogaBatteryTray-win-arm64
+          name: YogaBatteryControl-win-arm64
           path: dist/*
           if-no-files-found: error
 
@@ -72,7 +72,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: YogaBatteryTray-win-arm64
+          name: YogaBatteryControl-win-arm64
           path: dist
       - name: Create or update GitHub release
         env:
@@ -87,7 +87,8 @@ jobs:
 
           - The public UI and writer accept only 40/5, 60/5, 80/5, and 100/5.
           - v0.2.0 is a standalone elevated application: one UAC prompt at startup, no tray or repeated write prompts.
-          - The four-stop slider only selects a pending value; Set limit performs the direct write.
+          - v0.2.1 is named Yoga Battery Control; the executable, package, log, and settings namespace use the new name.
+          - The four-stop slider only selects a pending value; Set limit performs the direct write and clears Pending immediately after a successful save.
           - 80/5 and 100/5 are the source-utility baseline; 40/5 and 60/5 require physical firmware behavior validation.
           - There is no firmware readback; the UI stores and reports only the last requested values.
           - The portable ARM64 executable is unsigned, so SmartScreen or organizational policy may warn or block it.

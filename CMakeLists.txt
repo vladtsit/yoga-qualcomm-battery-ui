@@ -5,13 +5,13 @@ if(NOT YOGA_RELEASE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
     message(FATAL_ERROR "YOGA_RELEASE_VERSION must use major.minor.patch.")
 endif()
 
-project(YogaBatteryTray LANGUAGES CXX VERSION "${YOGA_RELEASE_VERSION}")
+project(YogaBatteryControl LANGUAGES CXX VERSION "${YOGA_RELEASE_VERSION}")
 
 if(NOT WIN32)
-    message(FATAL_ERROR "Yoga Battery Tray targets Windows.")
+    message(FATAL_ERROR "Yoga Battery Control targets Windows.")
 endif()
 if(NOT MSVC)
-    message(FATAL_ERROR "Yoga Battery Tray requires the Visual Studio C++ toolchain.")
+    message(FATAL_ERROR "Yoga Battery Control requires the Visual Studio C++ toolchain.")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
@@ -27,7 +27,7 @@ add_library(yoga_core STATIC
 target_include_directories(yoga_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_options(yoga_core PRIVATE /W4 /WX /permissive- /utf-8)
 
-set(YOGA_ICON_PATH "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryTray.ico")
+set(YOGA_ICON_PATH "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryControl.ico")
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 execute_process(
     COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive
@@ -48,26 +48,26 @@ configure_file(
     @ONLY
 )
 configure_file(
-    resources/YogaBatteryTray.manifest.in
-    "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryTray.manifest"
+    resources/YogaBatteryControl.manifest.in
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryControl.manifest"
     @ONLY
 )
 
-add_executable(YogaBatteryTray WIN32
+add_executable(YogaBatteryControl WIN32
     src/main.cpp
     src/windows_services.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/generated/app.rc"
-    "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryTray.manifest"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryControl.manifest"
 )
-target_compile_definitions(YogaBatteryTray PRIVATE
+target_compile_definitions(YogaBatteryControl PRIVATE
     UNICODE
     _UNICODE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
 )
-target_compile_options(YogaBatteryTray PRIVATE /W4 /WX /permissive- /utf-8)
-target_include_directories(YogaBatteryTray PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(YogaBatteryTray PRIVATE
+target_compile_options(YogaBatteryControl PRIVATE /W4 /WX /permissive- /utf-8)
+target_include_directories(YogaBatteryControl PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(YogaBatteryControl PRIVATE
     yoga_core
     bcrypt
     ole32
@@ -76,14 +76,14 @@ target_link_libraries(YogaBatteryTray PRIVATE
     uxtheme
 )
 target_link_options(
-    YogaBatteryTray
+    YogaBatteryControl
     PRIVATE
         /DYNAMICBASE
         /NXCOMPAT
         "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
 )
-set_target_properties(YogaBatteryTray PROPERTIES
-    OUTPUT_NAME "YogaBatteryTray"
+set_target_properties(YogaBatteryControl PROPERTIES
+    OUTPUT_NAME "YogaBatteryControl"
 )
 
 if(YOGA_BUILD_TESTS)
@@ -99,11 +99,11 @@ if(YOGA_BUILD_TESTS)
             -ExecutionPolicy Bypass
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/Test-StartupElevation.ps1"
             -Repository "${CMAKE_CURRENT_SOURCE_DIR}"
-            -Manifest "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryTray.manifest"
+            -Manifest "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryControl.manifest"
     )
 endif()
 
-install(TARGETS YogaBatteryTray RUNTIME DESTINATION .)
+install(TARGETS YogaBatteryControl RUNTIME DESTINATION .)
 install(FILES
     README.md
     LICENSE

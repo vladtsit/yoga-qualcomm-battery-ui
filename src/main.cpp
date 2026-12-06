@@ -22,9 +22,9 @@ namespace {
 
 constexpr UINT_PTR kRefreshTimer = 1;
 constexpr UINT kRefreshIntervalMs = 5000;
-constexpr wchar_t kWindowClass[] = L"YogaBatteryTray.MainWindow";
+constexpr wchar_t kWindowClass[] = L"YogaBatteryControl.MainWindow";
 constexpr wchar_t kSingleInstanceMutex[] =
-    L"Local\\YogaBatteryTray.SingleInstance";
+    L"Local\\YogaBatteryControl.SingleInstance";
 
 constexpr int kIdLimitSlider = 1001;
 constexpr int kIdSetLimit = 1002;
@@ -125,7 +125,7 @@ public:
             0,
             0,
             MulDiv(480, dpi, 96),
-            MulDiv(500, dpi, 96)};
+            MulDiv(450, dpi, 96)};
         AdjustWindowRectExForDpi(
             &client,
             WS_OVERLAPPEDWINDOW,
@@ -155,7 +155,7 @@ public:
         window_ = CreateWindowExW(
             WS_EX_APPWINDOW,
             kWindowClass,
-            L"Yoga Battery",
+            L"Yoga Battery Control",
             WS_OVERLAPPEDWINDOW,
             left,
             top,
@@ -304,14 +304,57 @@ private:
             apply_theme();
             InvalidateRect(window, nullptr, TRUE);
             return 0;
-        case WM_CTLCOLORDLG:
+        case WM_PAINT: {
+            PAINTSTRUCT paint{};
+            HDC dc = BeginPaint(window, &paint);
+            RECT bounds{};
+            GetClientRect(window, &bounds);
+            FillRect(dc, &bounds, background_brush());
+
+            const UINT dpi = GetDpiForWindow(window);
+            auto scale = [dpi](int value) {
+                return MulDiv(value, dpi, 96);
+            };
+            HBRUSH card = CreateSolidBrush(
+                dark_mode_ ? RGB(42, 42, 42) : RGB(255, 255, 255));
+            HPEN border = CreatePen(
+                PS_SOLID,
+                1,
+                dark_mode_ ? RGB(70, 70, 70) : RGB(220, 220, 220));
+            const HGDIOBJ previous_brush = SelectObject(dc, card);
+            const HGDIOBJ previous_pen = SelectObject(dc, border);
+            RoundRect(
+                dc,
+                scale(12),
+                scale(38),
+                scale(468),
+                scale(136),
+                scale(14),
+                scale(14));
+            RoundRect(
+                dc,
+                scale(12),
+                scale(150),
+                scale(468),
+                scale(386),
+                scale(14),
+                scale(14));
+            SelectObject(dc, previous_brush);
+            SelectObject(dc, previous_pen);
+            DeleteObject(card);
+            DeleteObject(border);
+            EndPaint(window, &paint);
+            return 0;
+        }
         case WM_CTLCOLORSTATIC:
             SetTextColor(
                 reinterpret_cast<HDC>(wparam),
                 dark_mode_ ? RGB(235, 235, 235) : RGB(30, 30, 30));
+            SetBkMode(reinterpret_cast<HDC>(wparam), TRANSPARENT);
+            return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
+        case WM_CTLCOLORDLG:
             SetBkColor(
-                reinterpret_cast<HDC>(wparam),
-                background_color());
+                reinterpret_cast<HDC>(wparam), background_color());
             return reinterpret_cast<LRESULT>(background_brush());
         case WM_ERASEBKGND: {
             RECT bounds{};
@@ -427,30 +470,28 @@ private:
 
         admin_line_ = make_static(
             12,
-            26,
-            L"Running as administrator • UAC requested once at startup");
+            24,
+            L"Yoga Battery Control • Administrator");
         telemetry_line_ =
-            make_static(46, 32, L"Reading battery status...");
-        adapter_line_ =
-            make_static(82, 22, L"Adapter: Unavailable");
-        power_line_ =
-            make_static(108, 22, L"Battery power: Unavailable");
-        energy_line_ =
-            make_static(134, 22, L"Remaining energy: Unavailable");
-        runtime_line_ =
-            make_static(160, 22, L"Runtime: Unavailable");
+            make_static(
+                46,
+                38,
+                L"Reading battery status...",
+                false,
+                large_font_);
+        metrics_line_ =
+            make_static(86, 24, L"AC: Unavailable");
         compatibility_line_ =
-            make_static(190, 30, L"Checking compatibility...", true);
-        make_static(216, 22, L"Charge limit");
+            make_static(116, 24, L"Checking support...");
+        make_static(156, 22, L"Charge limit");
         limit_line_ =
-            make_static(238, 40, L"Not requested", false, large_font_);
-        limit_note_ = make_static(
-            276,
-            34,
-            L"Last successful request;\r\nfirmware readback unavailable.",
-            true);
+            make_static(178, 40, L"Not requested", false, large_font_);
         pending_line_ =
-            make_static(312, 22, L"Pending selection: 80%");
+            make_static(220, 22, L"No limit request recorded");
+        limit_note_ = make_static(
+            244,
+            22,
+            L"Last successful request — no firmware readback.");
         limit_slider_ = CreateWindowExW(
             0,
             TRACKBAR_CLASSW,
@@ -458,7 +499,7 @@ private:
             WS_CHILD | WS_VISIBLE | WS_TABSTOP
                 | TBS_AUTOTICKS | TBS_TOOLTIPS,
             scale(24),
-            scale(334),
+            scale(276),
             scale(432),
             scale(34),
             window_,
@@ -479,7 +520,7 @@ private:
                 text,
                 WS_CHILD | WS_VISIBLE | SS_CENTER,
                 scale(x),
-                scale(370),
+                scale(312),
                 scale(40),
                 scale(20),
                 window_,
@@ -494,18 +535,13 @@ private:
         make_slider_label(270, L"80%");
         make_slider_label(398, L"100%");
         set_limit_button_ =
-            make_button(24, 398, 120, kIdSetLimit, L"Set limit");
-        warning_line_ = make_static(
-            442,
-            40,
-            L"40% and 60% require physical validation; no firmware readback.",
-            true);
+            make_button(24, 344, 150, kIdSetLimit, L"Set limit");
         refresh_button_ =
-            make_button(154, 398, 88, kIdRefresh, L"Refresh");
+            make_button(184, 344, 82, kIdRefresh, L"Refresh");
         open_log_button_ =
-            make_button(252, 398, 88, kIdOpenLog, L"Open log");
+            make_button(276, 344, 88, kIdOpenLog, L"Open log");
         about_button_ =
-            make_button(350, 398, 90, kIdAbout, L"About");
+            make_button(374, 344, 66, kIdAbout, L"About");
 
         set_slider_to_pending();
         apply_theme();
@@ -560,29 +596,29 @@ private:
                 : std::format(
                     L"Percentage unavailable  •  {}",
                     state_text(telemetry_.state)));
-        set_control_text(
-            adapter_line_,
+        std::wstring metrics =
             telemetry_.adapter_connected
                 ? (*telemetry_.adapter_connected
-                    ? L"Adapter: Connected"
-                    : L"Adapter: Disconnected")
-                : L"Adapter: Unavailable");
-        set_control_text(
-            power_line_,
-            L"Battery power: " + decimal_text(telemetry_.watts)
-                + (telemetry_.watts ? L" W" : L""));
-        set_control_text(
-            energy_line_,
-            L"Remaining energy: " + decimal_text(telemetry_.remaining_wh)
-                + (telemetry_.remaining_wh ? L" Wh" : L""));
-        set_control_text(
-            runtime_line_,
-            L"Runtime: " + runtime_text(telemetry_.runtime_seconds));
+                    ? L"AC connected"
+                    : L"On battery")
+                : L"AC unavailable";
+        if (telemetry_.watts) {
+            metrics += L"  •  " + decimal_text(telemetry_.watts) + L" W";
+        }
+        if (telemetry_.remaining_wh) {
+            metrics +=
+                L"  •  " + decimal_text(telemetry_.remaining_wh) + L" Wh";
+        }
+        if (telemetry_.runtime_seconds) {
+            metrics +=
+                L"  •  " + runtime_text(telemetry_.runtime_seconds);
+        }
+        set_control_text(metrics_line_, metrics);
         set_control_text(
             compatibility_line_,
             compatibility_.compatible
-                ? L"Ready • supported hardware and exact driver"
-                : L"Blocked • strict compatibility check failed");
+                ? L"Ready"
+                : L"Not supported");
         set_control_text(
             limit_line_,
             settings_.last_ceiling
@@ -611,24 +647,39 @@ private:
             SendMessageW(limit_slider_, TBM_GETPOS, 0, 0));
         pending_limit_ =
             yoga::supported_preset_ceiling(position).value_or(80);
+        request_failed_ = false;
         update_pending_display();
     }
 
     void update_pending_display() {
-        const auto text = settings_.last_ceiling
-            ? std::format(
-                L"Pending selection: {}%  •  not written yet",
-                pending_limit_)
-            : std::format(
-                L"Pending selection: {}%  •  no prior successful request",
-                pending_limit_);
-        set_control_text(pending_line_, text);
+        set_control_text(
+            pending_line_,
+            yoga::charge_limit_status(
+                settings_.last_ceiling,
+                pending_limit_,
+                writing_,
+                request_failed_));
     }
 
     void restore_pending_to_remembered() {
         pending_limit_ = settings_.last_ceiling.value_or(80);
         set_slider_to_pending();
         update_pending_display();
+    }
+
+    void restore_after_failed_request() {
+        request_failed_ = true;
+        restore_pending_to_remembered();
+        update_controls();
+        repaint_window();
+    }
+
+    void repaint_window() {
+        RedrawWindow(
+            window_,
+            nullptr,
+            nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     }
 
     LRESULT handle_set_limit() {
@@ -666,7 +717,7 @@ private:
                 validation.message.c_str(),
                 L"Invalid preset",
                 MB_OK | MB_ICONWARNING);
-            restore_pending_to_remembered();
+            restore_after_failed_request();
             return;
         }
         if (!yoga::is_process_elevated()) {
@@ -677,7 +728,7 @@ private:
                 L"sent. Restart the application and approve UAC.",
                 L"Elevation required",
                 MB_OK | MB_ICONERROR);
-            restore_pending_to_remembered();
+            restore_after_failed_request();
             return;
         }
 
@@ -695,7 +746,7 @@ private:
                 L"was sent. See Open log for diagnostics.",
                 L"Compatibility check failed",
                 MB_OK | MB_ICONWARNING);
-            restore_pending_to_remembered();
+            restore_after_failed_request();
             return;
         }
 
@@ -708,7 +759,7 @@ private:
                 L"Physical validation required",
                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
             log(L"write.experimental.cancelled", L"user declined");
-            restore_pending_to_remembered();
+            restore_after_failed_request();
             return;
         }
 
@@ -720,7 +771,7 @@ private:
             compatibility_.reason);
         if (!compatibility_.compatible) {
             update_controls();
-            restore_pending_to_remembered();
+            restore_after_failed_request();
             MessageBoxW(
                 window_,
                 L"Compatibility changed before the write. No charge request "
@@ -731,7 +782,9 @@ private:
         }
 
         writing_ = true;
+        request_failed_ = false;
         update_controls();
+        repaint_window();
         try {
             const auto request =
                 yoga::make_charge_request(ceiling, hysteresis);
@@ -754,8 +807,7 @@ private:
                 L"driver.write.failed",
                 std::wstring(narrow.begin(), narrow.end()));
             writing_ = false;
-            restore_pending_to_remembered();
-            update_controls();
+            restore_after_failed_request();
             MessageBoxW(
                 window_,
                 std::format(
@@ -773,19 +825,24 @@ private:
         auto updated_settings = settings_;
         updated_settings.last_ceiling = ceiling;
         updated_settings.last_hysteresis = hysteresis;
-        settings_ = updated_settings;
         if (!settings_store_.save(updated_settings)) {
             log(
                 L"last_request.save_failed",
-                L"request succeeded; session memory updated but persistence failed");
+                L"request succeeded; remembered value was not updated");
+            writing_ = false;
+            restore_after_failed_request();
             MessageBoxW(
                 window_,
                 L"The driver completed the request, but the last-successful "
-                L"value could not be persisted. It remains displayed for this "
-                L"session only.",
+                L"value could not be persisted. The prior remembered value "
+                L"remains unchanged; no firmware readback is available.",
                 L"Setting not persisted",
                 MB_OK | MB_ICONWARNING);
+            return;
         } else {
+            settings_ = updated_settings;
+            pending_limit_ = ceiling;
+            request_failed_ = false;
             log(
                 L"last_request.saved",
                 std::format(L"limit={} hysteresis={}", ceiling, hysteresis));
@@ -793,6 +850,7 @@ private:
 
         writing_ = false;
         update_controls();
+        repaint_window();
         MessageBoxW(
             window_,
             std::format(
@@ -854,15 +912,18 @@ private:
         MessageBoxW(
             window_,
             std::format(
-                L"Yoga Battery\n\n"
+                L"Yoga Battery Control\n\n"
                 L"Standalone elevated application. UAC is requested once at "
                 L"startup; writes then happen directly in this process. "
                 L"40/60/80/100 are fixed presets with hysteresis 5.\n\n"
+                L"Compatibility:\n{}\n"
+                L"40/5 and 60/5 still require physical firmware validation.\n\n"
                 L"The displayed charge limit is the last successful request, "
                 L"not firmware readback.\n\n"
                 L"Diagnostic log:\n{}",
+                compatibility_.reason,
                 diagnostic_log_.path()).c_str(),
-            L"About Yoga Battery",
+            L"About Yoga Battery Control",
             MB_OK | MB_ICONINFORMATION);
     }
 
@@ -870,15 +931,11 @@ private:
     HWND window_ = nullptr;
     HWND admin_line_ = nullptr;
     HWND telemetry_line_ = nullptr;
-    HWND adapter_line_ = nullptr;
-    HWND power_line_ = nullptr;
-    HWND energy_line_ = nullptr;
-    HWND runtime_line_ = nullptr;
+    HWND metrics_line_ = nullptr;
     HWND compatibility_line_ = nullptr;
     HWND limit_line_ = nullptr;
     HWND limit_note_ = nullptr;
     HWND pending_line_ = nullptr;
-    HWND warning_line_ = nullptr;
     HWND limit_slider_ = nullptr;
     HWND set_limit_button_ = nullptr;
     HWND refresh_button_ = nullptr;
@@ -891,6 +948,7 @@ private:
     bool dark_mode_ = system_uses_dark_mode();
     bool log_failure_reported_ = false;
     bool writing_ = false;
+    bool request_failed_ = false;
     int pending_limit_ = 80;
     yoga::WindowsTelemetryProvider telemetry_provider_;
     yoga::UserSettingsStore settings_store_;
@@ -918,14 +976,14 @@ int WINAPI wWinMain(
             nullptr,
             L"This standalone application does not accept command-line "
             L"options. No hidden writer mode or file input is supported.",
-            L"Yoga Battery",
+            L"Yoga Battery Control",
             MB_OK | MB_ICONERROR);
         return 1;
     }
     if (!yoga::is_process_elevated()) {
         MessageBoxW(
             nullptr,
-            L"Yoga Battery must be approved through the Windows UAC prompt. "
+            L"Yoga Battery Control must be approved through the Windows UAC prompt. "
             L"An unelevated fallback is intentionally unavailable.",
             L"Elevation required",
             MB_OK | MB_ICONERROR);
