@@ -12,6 +12,17 @@ Microsoft. The behavioral basis is the separate
 PowerShell utility. That source repository is not modified or required at
 runtime.
 
+## License and no warranty
+
+This project is licensed under the [MIT License](LICENSE). It is provided
+**"AS IS", WITHOUT WARRANTY OF ANY KIND**, express or implied, including the
+warranties of merchantability, fitness for a particular purpose, and
+noninfringement. In no event shall the authors or copyright holders be liable
+for any claim, damages, or other liability arising from, out of, or in
+connection with the software or its use, including asserted hardware, firmware,
+battery, or battery-charging effects. The [LICENSE](LICENSE) contains the
+controlling terms.
+
 ## Compatibility and safety boundary
 
 Charge control is enabled only when all of these checks pass:
