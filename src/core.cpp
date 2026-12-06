@@ -1,7 +1,9 @@
 #include "yoga_core.h"
 
+#include <algorithm>
 #include <cwctype>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 
@@ -58,13 +60,29 @@ bool should_rotate_diagnostic_log(
 
 std::optional<PresetValues> supported_preset_values(
     const int ceiling) {
-    if (ceiling != 40
-        && ceiling != 60
-        && ceiling != 80
-        && ceiling != 100) {
+    if (!supported_preset_index(ceiling)) {
         return std::nullopt;
     }
     return PresetValues{ceiling, 5};
+}
+
+std::optional<std::size_t> supported_preset_index(const int ceiling) {
+    const auto found = std::find(
+        kSupportedChargeCeilings.begin(),
+        kSupportedChargeCeilings.end(),
+        ceiling);
+    if (found == kSupportedChargeCeilings.end()) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(
+        std::distance(kSupportedChargeCeilings.begin(), found));
+}
+
+std::optional<int> supported_preset_ceiling(const std::size_t index) {
+    if (index >= kSupportedChargeCeilings.size()) {
+        return std::nullopt;
+    }
+    return kSupportedChargeCeilings[index];
 }
 
 std::optional<int> parse_positive_decimal(std::wstring_view text) {
@@ -98,40 +116,6 @@ ChargeRequest make_charge_request(const int ceiling, const int hysteresis) {
         1,
         static_cast<std::int32_t>(ceiling),
         static_cast<std::int32_t>(hysteresis)};
-}
-
-ApplyArguments parse_command_line(const std::vector<std::wstring>& arguments) {
-    if (arguments.empty()) {
-        return {};
-    }
-    if (arguments.size() != 5
-        || arguments[0] != L"--apply"
-        || arguments[1] != L"--limit"
-        || arguments[3] != L"--hysteresis") {
-        return {
-            ApplyArguments::Mode::invalid,
-            0,
-            0,
-            L"Usage: YogaBatteryTray.exe --apply --limit {40|60|80|100} "
-            L"--hysteresis 5"};
-    }
-
-    const auto ceiling = parse_positive_decimal(arguments[2]);
-    const auto hysteresis = parse_positive_decimal(arguments[4]);
-    if (!ceiling || !hysteresis) {
-        return {
-            ApplyArguments::Mode::invalid,
-            0,
-            0,
-            L"Charge arguments must be decimal integers."};
-    }
-
-    const auto validation =
-        validate_supported_charge_values(*ceiling, *hysteresis);
-    if (!validation.valid) {
-        return {ApplyArguments::Mode::invalid, 0, 0, validation.message};
-    }
-    return {ApplyArguments::Mode::apply, *ceiling, *hysteresis, L""};
 }
 
 Telemetry normalize_telemetry(const RawTelemetry& raw) {

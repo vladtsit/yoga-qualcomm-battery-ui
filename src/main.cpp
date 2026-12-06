@@ -8,10 +8,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <format>
-#include <memory>
-#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #pragma comment(lib, "comctl32.lib")
@@ -20,42 +20,17 @@
 
 namespace {
 
-constexpr UINT kTrayMessage = WM_APP + 1;
-constexpr UINT kExplorerRestartedMessageMinimum = 0x0400;
 constexpr UINT_PTR kRefreshTimer = 1;
-constexpr UINT_PTR kWriterTimer = 2;
 constexpr UINT kRefreshIntervalMs = 5000;
-constexpr UINT kWriterPollIntervalMs = 250;
-constexpr UINT kNotifyIconId = 1;
-constexpr ULONG_PTR kDiagnosticCopyDataMagic = 0x59424754;
-constexpr std::size_t kMaximumDiagnosticCopyBytes = 8 * 1024;
-constexpr wchar_t kWindowClass[] = L"YogaBatteryTray.HiddenWindow";
-constexpr wchar_t kPopupClass[] = L"YogaBatteryTray.Popup";
+constexpr wchar_t kWindowClass[] = L"YogaBatteryTray.MainWindow";
 constexpr wchar_t kSingleInstanceMutex[] =
     L"Local\\YogaBatteryTray.SingleInstance";
 
-constexpr int kIdPreset80 = 1001;
-constexpr int kIdPreset100 = 1002;
-constexpr int kIdPreset40 = 1003;
-constexpr int kIdPreset60 = 1004;
-
-constexpr int kMenuOpen = 2001;
-constexpr int kMenuRefresh = 2002;
-constexpr int kMenuStartup = 2003;
-constexpr int kMenuAbout = 2004;
-constexpr int kMenuExit = 2005;
-constexpr int kMenuOpenLog = 2006;
-
-std::vector<std::wstring> application_arguments() {
-    int count = 0;
-    const std::unique_ptr<wchar_t*, decltype(&LocalFree)> raw(
-        CommandLineToArgvW(GetCommandLineW(), &count), LocalFree);
-    std::vector<std::wstring> result;
-    for (int index = 1; raw && index < count; ++index) {
-        result.emplace_back(raw.get()[index]);
-    }
-    return result;
-}
+constexpr int kIdLimitSlider = 1001;
+constexpr int kIdSetLimit = 1002;
+constexpr int kIdRefresh = 1003;
+constexpr int kIdOpenLog = 1004;
+constexpr int kIdAbout = 1005;
 
 void set_control_text(HWND control, const std::wstring_view text) {
     SetWindowTextW(control, std::wstring(text).c_str());
@@ -99,88 +74,45 @@ std::wstring runtime_text(const std::optional<std::uint32_t> seconds) {
     if (!seconds) {
         return L"Unavailable";
     }
-    const std::uint32_t hours = *seconds / 3600;
-    const std::uint32_t minutes = (*seconds % 3600) / 60;
-    return std::format(L"{:d} h {:02d} min", hours, minutes);
+    return std::format(
+        L"{:d} h {:02d} min",
+        *seconds / 3600,
+        (*seconds % 3600) / 60);
 }
 
 std::wstring decimal_text(const std::optional<double> value) {
-    if (!value) {
-        return L"Unavailable";
-    }
-    return yoga::format_decimal_one_place(*value);
+    return value
+        ? yoga::format_decimal_one_place(*value)
+        : L"Unavailable";
 }
 
-bool forward_child_diagnostic(
-    HWND tray_window,
-    const std::wstring_view stage,
-    const std::wstring_view detail) {
-    if (tray_window == nullptr
-        || stage.empty()
-        || (stage.size() + detail.size() + 2) * sizeof(wchar_t)
-            > kMaximumDiagnosticCopyBytes) {
-        return false;
-    }
-    std::wstring payload(stage);
-    payload.push_back(L'\0');
-    payload.append(detail);
-    payload.push_back(L'\0');
-    COPYDATASTRUCT data{
-        .dwData = kDiagnosticCopyDataMagic,
-        .cbData = static_cast<DWORD>(payload.size() * sizeof(wchar_t)),
-        .lpData = payload.data(),
-    };
-    DWORD_PTR result = 0;
-    return SendMessageTimeoutW(
-        tray_window,
-        WM_COPYDATA,
-        static_cast<WPARAM>(GetCurrentProcessId()),
-        reinterpret_cast<LPARAM>(&data),
-        SMTO_ABORTIFHUNG | SMTO_BLOCK,
-        1500,
-        &result)
-        && result != 0;
-}
-
-bool is_child_diagnostic_stage(const std::wstring_view stage) {
-    return stage == L"elevated.entered"
-        || stage == L"elevated.failed"
-        || stage == L"elevated.confirmed"
-        || stage == L"elevated.compatibility.passed"
-        || stage == L"elevated.compatibility.failed"
-        || stage == L"driver.request.validated"
-        || stage == L"driver.open.success"
-        || stage == L"driver.open.failed"
-        || stage == L"driver.write.success"
-        || stage == L"driver.write.failed"
-        || stage == L"elevated.write.completed"
-        || stage == L"elevated.write.failed";
-}
-
-class TrayApplication {
+class MainWindow {
 public:
-    explicit TrayApplication(HINSTANCE instance)
+    explicit MainWindow(HINSTANCE instance)
         : instance_(instance) {
     }
 
-    ~TrayApplication() {
-        if (large_font_ != nullptr) {
-            DeleteObject(large_font_);
-        }
+    ~MainWindow() {
         if (font_ != nullptr) {
             DeleteObject(font_);
         }
-        remove_icon();
+        if (large_font_ != nullptr) {
+            DeleteObject(large_font_);
+        }
+        if (background_brush_ != nullptr) {
+            DeleteObject(background_brush_);
+        }
     }
 
     bool initialize() {
-        explorer_restart_message_ =
-            RegisterWindowMessageW(L"TaskbarCreated");
         WNDCLASSEXW window_class{
             .cbSize = sizeof(window_class),
+            .style = CS_HREDRAW | CS_VREDRAW,
             .lpfnWndProc = window_proc_entry,
             .hInstance = instance_,
             .hIcon = LoadIconW(instance_, MAKEINTRESOURCEW(1)),
+            .hCursor = LoadCursorW(nullptr, IDC_ARROW),
+            .hbrBackground = nullptr,
             .lpszClassName = kWindowClass,
             .hIconSm = LoadIconW(instance_, MAKEINTRESOURCEW(1)),
         };
@@ -188,28 +120,47 @@ public:
             return false;
         }
 
-        WNDCLASSEXW popup_class{
-            .cbSize = sizeof(popup_class),
-            .style = CS_HREDRAW | CS_VREDRAW,
-            .lpfnWndProc = popup_proc_entry,
-            .hInstance = instance_,
-            .hCursor = LoadCursorW(nullptr, IDC_ARROW),
-            .hbrBackground = nullptr,
-            .lpszClassName = kPopupClass,
-        };
-        if (RegisterClassExW(&popup_class) == 0) {
-            return false;
-        }
+        const UINT dpi = GetDpiForSystem();
+        RECT client{
+            0,
+            0,
+            MulDiv(480, dpi, 96),
+            MulDiv(500, dpi, 96)};
+        AdjustWindowRectExForDpi(
+            &client,
+            WS_OVERLAPPEDWINDOW,
+            FALSE,
+            WS_EX_APPWINDOW,
+            dpi);
+        POINT origin{};
+        const HMONITOR monitor =
+            MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO monitor_info{.cbSize = sizeof(monitor_info)};
+        GetMonitorInfoW(monitor, &monitor_info);
+        const int outer_width = client.right - client.left;
+        const int outer_height = client.bottom - client.top;
+        const int left = monitor_info.rcWork.left
+            + std::max(
+                0,
+                (monitor_info.rcWork.right
+                    - monitor_info.rcWork.left
+                    - outer_width) / 2);
+        const int top = monitor_info.rcWork.top
+            + std::max(
+                0,
+                (monitor_info.rcWork.bottom
+                    - monitor_info.rcWork.top
+                    - outer_height) / 2);
 
         window_ = CreateWindowExW(
-            0,
+            WS_EX_APPWINDOW,
             kWindowClass,
-            L"Yoga Battery Tray",
-            WS_OVERLAPPED,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            0,
-            0,
+            L"Yoga Battery",
+            WS_OVERLAPPEDWINDOW,
+            left,
+            top,
+            outer_width,
+            outer_height,
             nullptr,
             nullptr,
             instance_,
@@ -218,23 +169,41 @@ public:
             return false;
         }
 
+        if (!is_process_elevated()) {
+            MessageBoxW(
+                window_,
+                L"The standalone application must run as administrator. "
+                L"No unelevated fallback is available.",
+                L"Elevation required",
+                MB_OK | MB_ICONERROR);
+            return false;
+        }
+
+        log(
+            settings_store_.clear_legacy_startup_entry()
+                ? L"legacy.startup.cleaned"
+                : L"legacy.startup.cleanup_failed",
+            L"per-user Run entry");
         settings_ = settings_store_.load();
+        pending_limit_ = settings_.last_ceiling.value_or(80);
+        set_slider_to_pending();
         refresh();
-        const bool icon_added = add_icon();
-        log_diagnostic(
-            L"tray.started",
+        log(
+            L"app.started",
             std::format(
-                L"elevated=false compatibility={} reason={}",
+                L"mode=standalone elevated=true compatibility={} "
+                L"reason={}",
                 compatibility_.compatible ? L"pass" : L"fail",
                 compatibility_.reason));
-        return icon_added;
+        return true;
     }
 
     int run() {
+        ShowWindow(window_, SW_SHOWNORMAL);
+        UpdateWindow(window_);
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-            if (popup_ != nullptr
-                && IsDialogMessageW(popup_, &message)) {
+            if (IsDialogMessageW(window_, &message)) {
                 continue;
             }
             TranslateMessage(&message);
@@ -249,49 +218,23 @@ private:
         UINT message,
         WPARAM wparam,
         LPARAM lparam) {
-        TrayApplication* app = nullptr;
+        MainWindow* app = nullptr;
         if (message == WM_NCCREATE) {
             const auto create =
                 reinterpret_cast<CREATESTRUCTW*>(lparam);
-            app = static_cast<TrayApplication*>(create->lpCreateParams);
+            app = static_cast<MainWindow*>(create->lpCreateParams);
             SetWindowLongPtrW(
                 window,
                 GWLP_USERDATA,
                 reinterpret_cast<LONG_PTR>(app));
             app->window_ = window;
         } else {
-            app = reinterpret_cast<TrayApplication*>(
+            app = reinterpret_cast<MainWindow*>(
                 GetWindowLongPtrW(window, GWLP_USERDATA));
         }
-        if (app != nullptr) {
-            return app->window_proc(window, message, wparam, lparam);
-        }
-        return DefWindowProcW(window, message, wparam, lparam);
-    }
-
-    static LRESULT CALLBACK popup_proc_entry(
-        HWND window,
-        UINT message,
-        WPARAM wparam,
-        LPARAM lparam) {
-        TrayApplication* app = nullptr;
-        if (message == WM_NCCREATE) {
-            const auto create =
-                reinterpret_cast<CREATESTRUCTW*>(lparam);
-            app = static_cast<TrayApplication*>(create->lpCreateParams);
-            SetWindowLongPtrW(
-                window,
-                GWLP_USERDATA,
-                reinterpret_cast<LONG_PTR>(app));
-            app->popup_ = window;
-        } else {
-            app = reinterpret_cast<TrayApplication*>(
-                GetWindowLongPtrW(window, GWLP_USERDATA));
-        }
-        if (app != nullptr) {
-            return app->popup_proc(window, message, wparam, lparam);
-        }
-        return DefWindowProcW(window, message, wparam, lparam);
+        return app != nullptr
+            ? app->window_proc(window, message, wparam, lparam)
+            : DefWindowProcW(window, message, wparam, lparam);
     }
 
     LRESULT window_proc(
@@ -299,166 +242,88 @@ private:
         const UINT message,
         const WPARAM wparam,
         const LPARAM lparam) {
-        if (message == explorer_restart_message_
-            && explorer_restart_message_
-                >= kExplorerRestartedMessageMinimum) {
-            add_icon();
-            return 0;
-        }
         switch (message) {
         case WM_CREATE:
             RegisterPowerSettingNotification(
-                window,
-                &GUID_ACDC_POWER_SOURCE,
-                DEVICE_NOTIFY_WINDOW_HANDLE);
+                window, &GUID_ACDC_POWER_SOURCE, DEVICE_NOTIFY_WINDOW_HANDLE);
             RegisterPowerSettingNotification(
                 window,
                 &GUID_BATTERY_PERCENTAGE_REMAINING,
                 DEVICE_NOTIFY_WINDOW_HANDLE);
-            ChangeWindowMessageFilterEx(
-                window, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
-            return 0;
-        case WM_COPYDATA: {
-            const auto* data =
-                reinterpret_cast<const COPYDATASTRUCT*>(lparam);
-            if (data == nullptr
-                || wparam == 0
-                || data->dwData != kDiagnosticCopyDataMagic
-                || data->cbData == 0
-                || data->cbData > kMaximumDiagnosticCopyBytes
-                || data->cbData % sizeof(wchar_t) != 0
-                || data->lpData == nullptr) {
-                return FALSE;
-            }
-            const auto* characters =
-                static_cast<const wchar_t*>(data->lpData);
-            const std::size_t length =
-                data->cbData / sizeof(wchar_t);
-            if (characters[length - 1] != L'\0') {
-                return FALSE;
-            }
-            const wchar_t* first_end =
-                std::find(characters, characters + length - 1, L'\0');
-            if (first_end == characters + length - 1) {
-                return FALSE;
-            }
-            const std::wstring_view stage(
-                characters,
-                static_cast<std::size_t>(first_end - characters));
-            const std::wstring_view detail(
-                first_end + 1,
-                static_cast<std::size_t>(
-                    characters + length - 1 - (first_end + 1)));
-            if (!is_child_diagnostic_stage(stage)
-                || std::find(
-                    first_end + 1,
-                    characters + length - 1,
-                    L'\0') != characters + length - 1) {
-                return FALSE;
-            }
-            return log_diagnostic(stage, detail) ? TRUE : FALSE;
-        }
-        case kTrayMessage:
-            if (LOWORD(lparam) == WM_LBUTTONUP) {
-                toggle_popup();
-            } else if (LOWORD(lparam) == WM_RBUTTONUP
-                || LOWORD(lparam) == WM_CONTEXTMENU) {
-                show_menu();
-            }
-            return 0;
-        case WM_POWERBROADCAST:
-            refresh();
-            return TRUE;
-        case WM_TIMER:
-            if (wparam == kWriterTimer) {
-                finish_writer_if_complete();
-            } else if (wparam == kRefreshTimer && IsWindowVisible(popup_)) {
-                finish_writer_if_complete();
-                refresh();
-            }
-            return 0;
-        case WM_DESTROY:
-            remove_icon();
-            PostQuitMessage(0);
-            return 0;
-        default:
-            return DefWindowProcW(window, message, wparam, lparam);
-        }
-    }
-
-    LRESULT popup_proc(
-        HWND window,
-        const UINT message,
-        const WPARAM wparam,
-        const LPARAM lparam) {
-        switch (message) {
-        case WM_CREATE:
-            create_popup_controls();
+            create_controls();
+            SetTimer(window, kRefreshTimer, kRefreshIntervalMs, nullptr);
             return 0;
         case WM_COMMAND:
             switch (LOWORD(wparam)) {
-            case kIdPreset40:
-                set_supported_preset(40);
+            case kIdSetLimit:
+                return handle_set_limit();
+            case kIdRefresh:
+                refresh();
                 return 0;
-            case kIdPreset60:
-                set_supported_preset(60);
+            case kIdOpenLog:
+                open_log();
                 return 0;
-            case kIdPreset80:
-                set_supported_preset(80);
-                return 0;
-            case kIdPreset100:
-                set_supported_preset(100);
+            case kIdAbout:
+                show_about();
                 return 0;
             default:
                 break;
             }
             break;
-        case WM_PAINT:
-            paint_popup();
-            return 0;
-        case WM_ACTIVATE:
-            if (LOWORD(wparam) == WA_INACTIVE) {
-                hide_popup();
-            }
-            return 0;
-        case WM_KEYDOWN:
-            if (wparam == VK_ESCAPE) {
-                hide_popup();
+        case WM_HSCROLL:
+            if (reinterpret_cast<HWND>(lparam) == limit_slider_) {
+                update_pending_from_slider();
                 return 0;
             }
             break;
-        case WM_DPICHANGED: {
-            const auto* suggested = reinterpret_cast<const RECT*>(lparam);
-            if (suggested != nullptr) {
-                SetWindowPos(
-                    window,
-                    nullptr,
-                    suggested->left,
-                    suggested->top,
-                    suggested->right - suggested->left,
-                    suggested->bottom - suggested->top,
-                    SWP_NOZORDER | SWP_NOACTIVATE);
+        case WM_TIMER:
+            if (wparam == kRefreshTimer) {
+                refresh();
             }
-            rebuild_popup_controls();
+            return 0;
+        case WM_POWERBROADCAST:
+            refresh();
+            return TRUE;
+        case WM_DPICHANGED: {
+            const auto* suggested =
+                reinterpret_cast<const RECT*>(lparam);
+            SetWindowPos(
+                window,
+                nullptr,
+                suggested->left,
+                suggested->top,
+                suggested->right - suggested->left,
+                suggested->bottom - suggested->top,
+                SWP_NOZORDER | SWP_NOACTIVATE);
+            create_controls();
             return 0;
         }
-        case WM_CLOSE:
-            hide_popup();
-            return 0;
-        case WM_DESTROY:
-            popup_ = nullptr;
-            return 0;
-        case WM_CTLCOLORSTATIC:
-            SetTextColor(
-                reinterpret_cast<HDC>(wparam),
-                dark_mode_ ? RGB(232, 232, 232) : RGB(32, 32, 32));
-            SetBkMode(reinterpret_cast<HDC>(wparam), TRANSPARENT);
-            return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
-        case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
+        case WM_SETTINGCHANGE:
             dark_mode_ = system_uses_dark_mode();
             apply_theme();
             InvalidateRect(window, nullptr, TRUE);
+            return 0;
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSTATIC:
+            SetTextColor(
+                reinterpret_cast<HDC>(wparam),
+                dark_mode_ ? RGB(235, 235, 235) : RGB(30, 30, 30));
+            SetBkColor(
+                reinterpret_cast<HDC>(wparam),
+                background_color());
+            return reinterpret_cast<LRESULT>(background_brush());
+        case WM_ERASEBKGND: {
+            RECT bounds{};
+            GetClientRect(window, &bounds);
+            FillRect(
+                reinterpret_cast<HDC>(wparam),
+                &bounds,
+                background_brush());
+            return TRUE;
+        }
+        case WM_DESTROY:
+            PostQuitMessage(0);
             return 0;
         default:
             break;
@@ -466,115 +331,39 @@ private:
         return DefWindowProcW(window, message, wparam, lparam);
     }
 
-    bool add_icon() {
-        NOTIFYICONDATAW data{};
-        data.cbSize = sizeof(data);
-        data.hWnd = window_;
-        data.uID = kNotifyIconId;
-        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        data.uCallbackMessage = kTrayMessage;
-        data.hIcon = LoadIconW(instance_, MAKEINTRESOURCEW(1));
-        update_tooltip(data);
-        Shell_NotifyIconW(NIM_DELETE, &data);
-        return Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+    COLORREF background_color() const {
+        return dark_mode_ ? RGB(32, 32, 32) : RGB(248, 248, 248);
     }
 
-    void update_icon() {
-        if (window_ == nullptr) {
-            return;
+    HBRUSH background_brush() {
+        if (background_brush_ == nullptr
+            || background_color() != brush_color_) {
+            if (background_brush_ != nullptr) {
+                DeleteObject(background_brush_);
+            }
+            brush_color_ = background_color();
+            background_brush_ = CreateSolidBrush(brush_color_);
         }
-        NOTIFYICONDATAW data{};
-        data.cbSize = sizeof(data);
-        data.hWnd = window_;
-        data.uID = kNotifyIconId;
-        data.uFlags = NIF_TIP;
-        update_tooltip(data);
-        Shell_NotifyIconW(NIM_MODIFY, &data);
+        return background_brush_;
     }
 
-    void update_tooltip(NOTIFYICONDATAW& data) {
-        std::wstring tooltip =
-            telemetry_.percentage
-                ? std::format(L"Yoga Battery - {}%", *telemetry_.percentage)
-                : L"Yoga Battery - percentage unavailable";
-        const std::size_t length =
-            std::min(
-                tooltip.size(),
-                static_cast<std::size_t>(ARRAYSIZE(data.szTip) - 1));
-        std::copy_n(tooltip.begin(), length, data.szTip);
-        data.szTip[length] = L'\0';
-    }
-
-    void remove_icon() {
-        if (window_ == nullptr) {
-            return;
+    void create_controls() {
+        while (HWND child = GetTopWindow(window_)) {
+            DestroyWindow(child);
         }
-        NOTIFYICONDATAW data{};
-        data.cbSize = sizeof(data);
-        data.hWnd = window_;
-        data.uID = kNotifyIconId;
-        Shell_NotifyIconW(NIM_DELETE, &data);
-    }
-
-    void refresh() {
-        telemetry_ = telemetry_provider_.read();
-        auto registry = std::make_unique<yoga::WindowsRegistryReader>();
-        yoga::WindowsFileHasher hasher;
-        compatibility_ = yoga::check_compatibility(
-            *registry, hasher, yoga::windows_directory());
-        settings_ = settings_store_.load();
-        update_icon();
-        update_popup();
-    }
-
-    void toggle_popup() {
-        finish_writer_if_complete();
-        if (popup_ != nullptr && IsWindowVisible(popup_)) {
-            hide_popup();
-            return;
+        if (font_ != nullptr) {
+            DeleteObject(font_);
+            font_ = nullptr;
         }
-        if (popup_ == nullptr) {
-            create_popup();
+        if (large_font_ != nullptr) {
+            DeleteObject(large_font_);
+            large_font_ = nullptr;
         }
-        if (popup_ == nullptr) {
-            return;
-        }
-        refresh();
-        position_popup();
-        ShowWindow(popup_, SW_SHOW);
-        SetForegroundWindow(popup_);
-        SetTimer(window_, kRefreshTimer, kRefreshIntervalMs, nullptr);
-    }
 
-    void hide_popup() {
-        if (popup_ != nullptr) {
-            ShowWindow(popup_, SW_HIDE);
-            KillTimer(window_, kRefreshTimer);
-        }
-    }
-
-    void create_popup() {
-        const UINT dpi = GetDpiForSystem();
-        const int width = MulDiv(420, dpi, 96);
-        const int height = MulDiv(445, dpi, 96);
-        popup_ = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            kPopupClass,
-            L"Yoga Battery",
-            WS_POPUP,
-            0,
-            0,
-            width,
-            height,
-            window_,
-            nullptr,
-            instance_,
-            this);
-    }
-
-    void create_popup_controls() {
-        const UINT dpi = GetDpiForWindow(popup_);
-        auto scale = [dpi](int value) { return MulDiv(value, dpi, 96); };
+        const UINT dpi = GetDpiForWindow(window_);
+        auto scale = [dpi](int value) {
+            return MulDiv(value, dpi, 96);
+        };
         font_ = CreateFontW(
             -scale(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -586,8 +375,8 @@ private:
 
         auto make_static = [&](
             int y,
+            int height,
             const wchar_t* text,
-            int height = 24,
             bool multiline = false,
             HFONT font = nullptr) {
             HWND control = CreateWindowExW(
@@ -596,11 +385,11 @@ private:
                 text,
                 WS_CHILD | WS_VISIBLE | SS_LEFT
                     | (multiline ? SS_EDITCONTROL : 0),
-                scale(20),
+                scale(24),
                 scale(y),
-                scale(380),
+                scale(432),
                 scale(height),
-                popup_,
+                window_,
                 nullptr,
                 instance_,
                 nullptr);
@@ -614,19 +403,20 @@ private:
         };
         auto make_button = [&](
             int x,
+            int y,
+            int width,
             int id,
             const wchar_t* text) {
             HWND control = CreateWindowExW(
                 0,
                 L"BUTTON",
                 text,
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP
-                    | BS_AUTOCHECKBOX | BS_PUSHLIKE,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                 scale(x),
-                scale(340),
-                scale(84),
-                scale(38),
-                popup_,
+                scale(y),
+                scale(width),
+                scale(36),
+                window_,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
                 instance_,
                 nullptr);
@@ -635,129 +425,140 @@ private:
             return control;
         };
 
-        title_ = make_static(16, L"Yoga Battery", 26);
+        admin_line_ = make_static(
+            12,
+            26,
+            L"Running as administrator • UAC requested once at startup");
         telemetry_line_ =
-            make_static(52, L"Reading battery status...", 34);
+            make_static(46, 32, L"Reading battery status...");
         adapter_line_ =
-            make_static(90, L"Adapter: Unavailable");
+            make_static(82, 22, L"Adapter: Unavailable");
         power_line_ =
-            make_static(116, L"Battery power: Unavailable");
+            make_static(108, 22, L"Battery power: Unavailable");
         energy_line_ =
-            make_static(142, L"Remaining energy: Unavailable");
+            make_static(134, 22, L"Remaining energy: Unavailable");
         runtime_line_ =
-            make_static(168, L"Runtime: Unavailable");
+            make_static(160, 22, L"Runtime: Unavailable");
         compatibility_line_ =
-            make_static(196, L"Checking compatibility...", 30, true);
-        make_static(230, L"Charge limit", 24);
-        last_request_line_ =
-            make_static(250, L"Not requested", 42, false, large_font_);
-        last_request_note_ = make_static(
-            292,
-            L"Last successful request;\r\n"
-            L"firmware readback unavailable.",
-            38,
+            make_static(190, 30, L"Checking compatibility...", true);
+        make_static(216, 22, L"Charge limit");
+        limit_line_ =
+            make_static(238, 40, L"Not requested", false, large_font_);
+        limit_note_ = make_static(
+            276,
+            34,
+            L"Last successful request;\r\nfirmware readback unavailable.",
             true);
-        preset40_button_ = make_button(20, kIdPreset40, L"Set 40%");
-        preset60_button_ = make_button(112, kIdPreset60, L"Set 60%");
-        preset80_button_ = make_button(204, kIdPreset80, L"Set 80%");
-        preset100_button_ = make_button(296, kIdPreset100, L"Set 100%");
+        pending_line_ =
+            make_static(312, 22, L"Pending selection: 80%");
+        limit_slider_ = CreateWindowExW(
+            0,
+            TRACKBAR_CLASSW,
+            nullptr,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP
+                | TBS_AUTOTICKS | TBS_TOOLTIPS,
+            scale(24),
+            scale(334),
+            scale(432),
+            scale(34),
+            window_,
+            reinterpret_cast<HMENU>(kIdLimitSlider),
+            instance_,
+            nullptr);
+        SendMessageW(limit_slider_, TBM_SETRANGE, TRUE, MAKELONG(0, 3));
+        SendMessageW(limit_slider_, TBM_SETTICFREQ, 1, 0);
+        SendMessageW(limit_slider_, TBM_SETPAGESIZE, 0, 1);
+        SendMessageW(limit_slider_, TBM_SETLINESIZE, 0, 1);
+        auto make_slider_label = [&](
+            int x,
+            const wchar_t* text) {
+            HWND label = CreateWindowExW(
+                0,
+                L"STATIC",
+                text,
+                WS_CHILD | WS_VISIBLE | SS_CENTER,
+                scale(x),
+                scale(370),
+                scale(40),
+                scale(20),
+                window_,
+                nullptr,
+                instance_,
+                nullptr);
+            SendMessageW(
+                label, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+        };
+        make_slider_label(14, L"40%");
+        make_slider_label(142, L"60%");
+        make_slider_label(270, L"80%");
+        make_slider_label(398, L"100%");
+        set_limit_button_ =
+            make_button(24, 398, 120, kIdSetLimit, L"Set limit");
         warning_line_ = make_static(
-            388,
-            L"One UAC prompt per write • no firmware readback",
-            36,
+            442,
+            40,
+            L"40% and 60% require physical validation; no firmware readback.",
             true);
+        refresh_button_ =
+            make_button(154, 398, 88, kIdRefresh, L"Refresh");
+        open_log_button_ =
+            make_button(252, 398, 88, kIdOpenLog, L"Open log");
+        about_button_ =
+            make_button(350, 398, 90, kIdAbout, L"About");
 
+        set_slider_to_pending();
         apply_theme();
-        update_popup();
-    }
-
-    void set_supported_preset(const int ceiling) {
-        if (writer_process_ != nullptr) {
-            log_diagnostic(
-                L"ui.direct_preset.ignored",
-                L"writer already active");
-            return;
-        }
-        const auto values = yoga::supported_preset_values(ceiling);
-        if (!values) {
-            log_diagnostic(
-                L"ui.direct_preset.invalid",
-                std::format(L"limit={}", ceiling));
-            return;
-        }
-
-        log_diagnostic(
-            L"ui.direct_preset",
-            std::format(
-                L"limit={} hysteresis={}",
-                values->ceiling,
-                values->hysteresis));
-        update_apply_state();
-        apply_values(values->ceiling, values->hysteresis);
+        update_controls();
     }
 
     void apply_theme() {
         BOOL dark = dark_mode_;
         DwmSetWindowAttribute(
-            popup_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+            window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
         const auto theme =
             dark_mode_ ? L"DarkMode_Explorer" : L"Explorer";
         for (HWND control : {
-                 preset40_button_,
-                 preset60_button_,
-                 GetDlgItem(popup_, kIdPreset80),
-                 GetDlgItem(popup_, kIdPreset100)}) {
+                 limit_slider_,
+                 set_limit_button_,
+                 refresh_button_,
+                 open_log_button_,
+                 about_button_}) {
             SetWindowTheme(control, theme, nullptr);
         }
+        if (background_brush_ != nullptr) {
+            DeleteObject(background_brush_);
+            background_brush_ = nullptr;
+        }
+        InvalidateRect(window_, nullptr, TRUE);
     }
 
-    void rebuild_popup_controls() {
-        while (HWND child = GetTopWindow(popup_)) {
-            DestroyWindow(child);
-        }
-        if (large_font_ != nullptr) {
-            DeleteObject(large_font_);
-            large_font_ = nullptr;
-        }
-        if (font_ != nullptr) {
-            DeleteObject(font_);
-            font_ = nullptr;
-        }
-        create_popup_controls();
+    void refresh_compatibility() {
+        yoga::WindowsRegistryReader registry;
+        yoga::WindowsFileHasher hasher;
+        compatibility_ = yoga::check_compatibility(
+            registry, hasher, yoga::windows_directory());
     }
 
-    void paint_popup() {
-        PAINTSTRUCT paint{};
-        HDC dc = BeginPaint(popup_, &paint);
-        RECT bounds{};
-        GetClientRect(popup_, &bounds);
-        const COLORREF background =
-            dark_mode_ ? RGB(32, 32, 32) : RGB(248, 248, 248);
-        const HBRUSH brush = CreateSolidBrush(background);
-        FillRect(dc, &bounds, brush);
-        DeleteObject(brush);
-
-        RECT accent = bounds;
-        accent.bottom = MulDiv(5, GetDpiForWindow(popup_), 96);
-        const HBRUSH accent_brush =
-            CreateSolidBrush(
-                compatibility_.compatible
-                    ? RGB(16, 124, 72)
-                    : RGB(196, 106, 38));
-        FillRect(dc, &accent, accent_brush);
-        DeleteObject(accent_brush);
-        EndPaint(popup_, &paint);
+    void refresh() {
+        telemetry_ = telemetry_provider_.read();
+        refresh_compatibility();
+        update_controls();
     }
 
-    void update_popup() {
-        if (popup_ == nullptr) {
+    void update_controls() {
+        if (window_ == nullptr || telemetry_line_ == nullptr) {
             return;
         }
-        const auto percentage =
+        set_control_text(
+            telemetry_line_,
             telemetry_.percentage
-                ? std::format(L"{}%  •  {}", *telemetry_.percentage, state_text(telemetry_.state))
-                : std::format(L"Percentage unavailable  •  {}", state_text(telemetry_.state));
-        set_control_text(telemetry_line_, percentage);
+                ? std::format(
+                    L"{}%  •  {}",
+                    *telemetry_.percentage,
+                    state_text(telemetry_.state))
+                : std::format(
+                    L"Percentage unavailable  •  {}",
+                    state_text(telemetry_.state)));
         set_control_text(
             adapter_line_,
             telemetry_.adapter_connected
@@ -774,354 +575,234 @@ private:
             L"Remaining energy: " + decimal_text(telemetry_.remaining_wh)
                 + (telemetry_.remaining_wh ? L" Wh" : L""));
         set_control_text(
-            runtime_line_, L"Runtime: " + runtime_text(telemetry_.runtime_seconds));
+            runtime_line_,
+            L"Runtime: " + runtime_text(telemetry_.runtime_seconds));
         set_control_text(
             compatibility_line_,
             compatibility_.compatible
-                ? L"Ready • supported hardware"
+                ? L"Ready • supported hardware and exact driver"
                 : L"Blocked • strict compatibility check failed");
-
-        if (settings_.last_ceiling && settings_.last_hysteresis
-            && yoga::validate_supported_charge_values(
-                *settings_.last_ceiling,
-                *settings_.last_hysteresis).valid) {
-            set_control_text(
-                last_request_line_,
-                std::format(L"{}%", *settings_.last_ceiling));
-        } else {
-            set_control_text(last_request_line_, L"Not requested");
-        }
         set_control_text(
-            last_request_note_,
-            L"Last successful request;\r\n"
-            L"firmware readback unavailable.");
-        update_apply_state();
-        update_preset_selection();
-        InvalidateRect(popup_, nullptr, TRUE);
+            limit_line_,
+            settings_.last_ceiling
+                ? std::format(L"{}%", *settings_.last_ceiling)
+                : L"Not requested");
+
+        const bool enabled = compatibility_.compatible && !writing_;
+        EnableWindow(limit_slider_, enabled);
+        EnableWindow(set_limit_button_, enabled);
+        update_pending_display();
+        InvalidateRect(window_, nullptr, FALSE);
     }
 
-    void update_preset_selection() {
-        if (last_request_line_ == nullptr) {
-            return;
-        }
-        const int remembered =
-            settings_.last_ceiling.value_or(0);
+    void set_slider_to_pending() {
+        const auto index =
+            yoga::supported_preset_index(pending_limit_).value_or(2);
         SendMessageW(
-            preset40_button_, BM_SETCHECK,
-            remembered == 40 ? BST_CHECKED : BST_UNCHECKED, 0);
-        SendMessageW(
-            preset60_button_, BM_SETCHECK,
-            remembered == 60 ? BST_CHECKED : BST_UNCHECKED, 0);
-        SendMessageW(
-            preset80_button_, BM_SETCHECK,
-            remembered == 80 ? BST_CHECKED : BST_UNCHECKED, 0);
-        SendMessageW(
-            preset100_button_, BM_SETCHECK,
-            remembered == 100 ? BST_CHECKED : BST_UNCHECKED, 0);
+            limit_slider_,
+            TBM_SETPOS,
+            TRUE,
+            static_cast<LPARAM>(index));
     }
 
-    void update_apply_state() {
-        const bool write_available =
-            compatibility_.compatible && writer_process_ == nullptr;
-        EnableWindow(preset40_button_, write_available);
-        EnableWindow(preset60_button_, write_available);
-        EnableWindow(preset80_button_, write_available);
-        EnableWindow(preset100_button_, write_available);
-        if (writer_process_ != nullptr) {
-            set_control_text(
-                warning_line_,
-                L"An elevated request is in progress.");
-        } else {
-            set_control_text(
-                warning_line_,
-                L"One UAC prompt per write • no firmware readback.\r\n"
-                L"40% and 60% still require physical validation.");
-        }
+    void update_pending_from_slider() {
+        const auto position = static_cast<std::size_t>(
+            SendMessageW(limit_slider_, TBM_GETPOS, 0, 0));
+        pending_limit_ =
+            yoga::supported_preset_ceiling(position).value_or(80);
+        update_pending_display();
     }
 
-    void apply_values(const int ceiling, const int hysteresis) {
-        update_preset_selection();
-        if (writer_process_ != nullptr) {
-            log_diagnostic(
-                L"apply.ignored",
-                L"writer already active");
-            return;
+    void update_pending_display() {
+        set_control_text(
+            pending_line_,
+            std::format(
+                settings_.last_ceiling
+                    ? L"Pending selection: {}%  •  not written yet"
+                    : L"Pending selection: {}%  •  no prior successful request",
+                pending_limit_));
+    }
+
+    void restore_pending_to_remembered() {
+        pending_limit_ = settings_.last_ceiling.value_or(80);
+        set_slider_to_pending();
+        update_pending_display();
+    }
+
+    LRESULT handle_set_limit() {
+        if (writing_) {
+            log(L"ui.set_limit.ignored", L"write already active");
+            return 0;
         }
-        log_diagnostic(
-            L"apply.clicked",
+        update_pending_from_slider();
+        const auto preset =
+            yoga::supported_preset_values(pending_limit_);
+        if (!preset) {
+            log(L"ui.set_limit.invalid", std::format(
+                L"limit={}", pending_limit_));
+            restore_pending_to_remembered();
+            return 0;
+        }
+        log(
+            L"ui.set_limit",
             std::format(
                 L"limit={} hysteresis={}",
-                ceiling,
-                hysteresis),
-            true);
+                preset->ceiling,
+                preset->hysteresis));
+        update_pending_display();
+        write_preset(preset->ceiling, preset->hysteresis);
+        return 0;
+    }
+
+    void write_preset(const int ceiling, const int hysteresis) {
         const auto validation =
             yoga::validate_supported_charge_values(ceiling, hysteresis);
         if (!validation.valid) {
-            log_diagnostic(
-                L"apply.validation.failed",
-                validation.message);
+            log(L"write.validation.failed", validation.message);
             MessageBoxW(
-                popup_,
+                window_,
                 validation.message.c_str(),
-                L"Invalid preset request",
+                L"Invalid preset",
                 MB_OK | MB_ICONWARNING);
+            restore_pending_to_remembered();
             return;
         }
-        log_diagnostic(
-            L"apply.validation.passed",
-            std::format(
-                L"limit={} hysteresis={}",
-                ceiling,
-                hysteresis));
+        if (!yoga::is_process_elevated()) {
+            log(L"write.elevation.failed", L"token is not elevated");
+            MessageBoxW(
+                window_,
+                L"The process is no longer elevated. No charge request was "
+                L"sent. Restart the application and approve UAC.",
+                L"Elevation required",
+                MB_OK | MB_ICONERROR);
+            restore_pending_to_remembered();
+            return;
+        }
 
         refresh();
-        log_diagnostic(
+        log(
             compatibility_.compatible
-                ? L"apply.compatibility.passed"
-                : L"apply.compatibility.failed",
+                ? L"write.compatibility.passed"
+                : L"write.compatibility.failed",
             compatibility_.reason);
         if (!compatibility_.compatible) {
             MessageBoxW(
-                popup_,
-                compatibility_.reason.c_str(),
-                L"Charge control unavailable",
+                window_,
+                L"Preset writing is disabled because the strict hardware, "
+                L"BIOS, driver path, or driver hash check failed. No request "
+                L"was sent. See Open log for diagnostics.",
+                L"Compatibility check failed",
+                MB_OK | MB_ICONWARNING);
+            restore_pending_to_remembered();
+            return;
+        }
+
+        if (yoga::is_experimental(ceiling, hysteresis)
+            && MessageBoxW(
+                window_,
+                L"This 40% or 60% preset still requires physical firmware "
+                L"behavior validation. The source utility baseline is 80/100 "
+                L"with a 5-point hysteresis.\n\nContinue with this preset?",
+                L"Physical validation required",
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+            log(L"write.experimental.cancelled", L"user declined");
+            restore_pending_to_remembered();
+            return;
+        }
+
+        refresh_compatibility();
+        log(
+            compatibility_.compatible
+                ? L"write.compatibility.final_passed"
+                : L"write.compatibility.final_failed",
+            compatibility_.reason);
+        if (!compatibility_.compatible) {
+            update_controls();
+            restore_pending_to_remembered();
+            MessageBoxW(
+                window_,
+                L"Compatibility changed before the write. No charge request "
+                L"was sent, and the remembered position was restored.",
+                L"Compatibility changed",
                 MB_OK | MB_ICONWARNING);
             return;
         }
 
-        if (yoga::is_experimental(ceiling, hysteresis)) {
-            log_diagnostic(
-                L"apply.experimental.prompted",
+        writing_ = true;
+        update_controls();
+        try {
+            const auto request =
+                yoga::make_charge_request(ceiling, hysteresis);
+            log(
+                L"driver.request.validated",
                 std::format(
-                    L"limit={} hysteresis={}",
+                    L"size={} limit={} hysteresis={}",
+                    sizeof(request),
                     ceiling,
                     hysteresis));
-            if (MessageBoxW(
-                popup_,
-                L"This 40% or 60% preset is newly requested and its firmware "
-                L"behavior still needs physical validation. The source utility "
-                L"baseline is 80/100 with a 5-point hysteresis.\n\n"
-                L"Continue with this preset?",
-                L"Experimental charge setting",
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2)
-                != IDYES) {
-                log_diagnostic(
-                    L"apply.experimental.cancelled",
-                    L"user declined");
-                return;
-            }
-            log_diagnostic(
-                L"apply.experimental.confirmed",
-                L"user approved experimental request");
-        }
-
-        const auto parameters =
-            std::format(
-                L"--apply --limit {} --hysteresis {}",
-                ceiling,
-                hysteresis);
-        std::vector<wchar_t> executable(32768);
-        const DWORD length = GetModuleFileNameW(
-            nullptr,
-            executable.data(),
-            static_cast<DWORD>(executable.size()));
-        if (length == 0 || length >= executable.size()) {
-            const DWORD error = GetLastError();
-            log_diagnostic(
-                L"shell.executable.failed",
-                std::format(L"Win32={}", error));
-            MessageBoxW(
-                popup_,
-                L"Could not locate the application executable. See the "
-                L"diagnostic log from the tray menu.",
-                L"Set failed",
-                MB_OK | MB_ICONERROR);
-            return;
-        }
-
-        SHELLEXECUTEINFOW execute{
-            .cbSize = sizeof(execute),
-            .fMask = SEE_MASK_NOCLOSEPROCESS,
-            .hwnd = popup_,
-            .lpVerb = L"runas",
-            .lpFile = executable.data(),
-            .lpParameters = parameters.c_str(),
-            .nShow = SW_SHOWNORMAL,
-        };
-        log_diagnostic(
-            L"shell.execute.invoked",
-            std::format(
-                L"verb=runas limit={} hysteresis={}",
-                ceiling,
-                hysteresis));
-        const bool launch_succeeded = ShellExecuteExW(&execute);
-        const DWORD launch_error =
-            launch_succeeded ? 0 : GetLastError();
-        if (!launch_succeeded) {
-            const DWORD error = launch_error;
-            if (error == ERROR_CANCELLED) {
-                log_diagnostic(
-                    L"shell.uac.cancelled",
-                    L"No device request was sent");
-                MessageBoxW(
-                    popup_,
-                    L"The elevation request was cancelled or denied. No "
-                    L"charge request was sent.\n\nSee Open log for "
-                    L"diagnostics.",
-                    L"Set cancelled",
-                    MB_OK | MB_ICONINFORMATION);
-            } else {
-                log_diagnostic(
-                    L"shell.launch.failed",
-                    std::format(L"Win32={}", error));
-                MessageBoxW(
-                    popup_,
-                    std::format(
-                        L"Could not launch the elevated writer (Win32 {}). "
-                        L"See Open log for diagnostics.",
-                        error).c_str(),
-                    L"Set failed",
-                    MB_OK | MB_ICONERROR);
-            }
-            return;
-        }
-        if (execute.hProcess == nullptr) {
-            log_diagnostic(
-                L"shell.launch.missing_process",
-                L"ShellExecuteEx succeeded without hProcess");
-            MessageBoxW(
-                popup_,
-                L"Windows reported a successful launch but did not return "
-                L"the elevated process handle. No completion can be "
-                L"confirmed; use Open log for diagnostics.",
-                L"Set result unknown",
-                MB_OK | MB_ICONERROR);
-            return;
-        }
-
-        writer_process_ = execute.hProcess;
-        pending_ceiling_ = ceiling;
-        pending_hysteresis_ = hysteresis;
-        update_apply_state();
-        log_diagnostic(
-            L"shell.child.started",
-            std::format(L"pid={}", GetProcessId(writer_process_)));
-        if (SetTimer(
-                window_,
-                kWriterTimer,
-                kWriterPollIntervalMs,
-                nullptr) == 0) {
-            const DWORD error = GetLastError();
-            log_diagnostic(
-                L"shell.child.monitor_failed",
-                std::format(L"Win32={}", error));
-            MessageBoxW(
-                popup_,
-                L"The elevated writer started, but completion monitoring "
-                L"could not be configured. Wait for the elevated window and "
-                L"then reopen the tray application; see Open log.",
-                L"Set monitoring failed",
-                MB_OK | MB_ICONERROR);
-            return;
-        }
-        hide_popup();
-    }
-
-    void finish_writer_if_complete() {
-        if (writer_process_ == nullptr) {
-            return;
-        }
-        const DWORD wait_result =
-            WaitForSingleObject(writer_process_, 0);
-        if (wait_result == WAIT_TIMEOUT) {
-            return;
-        }
-        if (wait_result == WAIT_FAILED) {
-            const DWORD error = GetLastError();
-            log_diagnostic(
-                L"shell.child.wait_failed",
-                std::format(L"Win32={}", error));
-            CloseHandle(writer_process_);
-            writer_process_ = nullptr;
-            KillTimer(window_, kWriterTimer);
-            pending_ceiling_ = 0;
-            pending_hysteresis_ = 0;
-            update_popup();
-            MessageBoxW(
-                window_,
-                L"Windows could not monitor the elevated writer. See Open log "
-                L"for diagnostics.",
-                L"Set result unknown",
-                MB_OK | MB_ICONERROR);
-            return;
-        }
-
-        DWORD exit_code = 1;
-        if (!GetExitCodeProcess(writer_process_, &exit_code)) {
-            const DWORD error = GetLastError();
-            log_diagnostic(
-                L"shell.child.exit_code_failed",
-                std::format(L"Win32={}", error));
-            CloseHandle(writer_process_);
-            writer_process_ = nullptr;
-            KillTimer(window_, kWriterTimer);
-            pending_ceiling_ = 0;
-            pending_hysteresis_ = 0;
-            update_popup();
-            MessageBoxW(
-                window_,
-                L"Could not read the elevated writer exit code. See Open log "
-                L"for diagnostics.",
-                L"Set result unknown",
-                MB_OK | MB_ICONERROR);
-            return;
-        }
-        CloseHandle(writer_process_);
-        writer_process_ = nullptr;
-        KillTimer(window_, kWriterTimer);
-        log_diagnostic(
-            L"shell.child.exited",
-            std::format(L"exit_code={}", exit_code));
-        if (exit_code == 0) {
-            auto settings = settings_store_.load();
-            settings.last_ceiling = pending_ceiling_;
-            settings.last_hysteresis = pending_hysteresis_;
-            if (!settings_store_.save(settings)) {
-                log_diagnostic(
-                    L"last_request.save_failed",
-                    L"driver request completed; current-user values not saved");
-                MessageBoxW(
-                    window_,
-                    L"The driver completed the request, but its last-request "
-                    L"values could not be saved for the current user.",
-                    L"Yoga Battery",
-                    MB_OK | MB_ICONERROR);
-            } else {
-                log_diagnostic(
-                    L"last_request.saved",
-                    std::format(
-                        L"limit={} hysteresis={}",
-                        pending_ceiling_,
-                        pending_hysteresis_));
-                settings_ = settings;
-            }
-        } else {
+            yoga::WindowsDeviceWriter writer(
+                [&](const std::wstring_view stage,
+                    const std::wstring_view detail) {
+                    log(stage, detail);
+                });
+            writer.write_charge_request(request);
+        } catch (const std::exception& error) {
+            std::string narrow(error.what());
+            log(
+                L"driver.write.failed",
+                std::wstring(narrow.begin(), narrow.end()));
+            writing_ = false;
+            restore_pending_to_remembered();
+            update_controls();
             MessageBoxW(
                 window_,
                 std::format(
-                    L"The elevated writer exited with code {} without "
-                    L"confirming a completed request. No last-request values "
-                    L"were saved. Use Open log for diagnostics.",
-                    exit_code).c_str(),
-                L"Set failed",
+                    L"The charge request failed. No remembered limit was "
+                    L"updated.\n\n{}\n\nSee Open log for diagnostics.",
+                    std::wstring(narrow.begin(), narrow.end())).c_str(),
+                L"Charge request failed",
                 MB_OK | MB_ICONERROR);
+            return;
         }
-        pending_ceiling_ = 0;
-        pending_hysteresis_ = 0;
-        update_popup();
+
+        log(
+            L"driver.write.completed",
+            std::format(L"limit={} hysteresis={}", ceiling, hysteresis));
+        auto updated_settings = settings_;
+        updated_settings.last_ceiling = ceiling;
+        updated_settings.last_hysteresis = hysteresis;
+        settings_ = updated_settings;
+        if (!settings_store_.save(updated_settings)) {
+            log(
+                L"last_request.save_failed",
+                L"request succeeded; session memory updated but persistence failed");
+            MessageBoxW(
+                window_,
+                L"The driver completed the request, but the last-successful "
+                L"value could not be persisted. It remains displayed for this "
+                L"session only.",
+                L"Setting not persisted",
+                MB_OK | MB_ICONWARNING);
+        } else {
+            log(
+                L"last_request.saved",
+                std::format(L"limit={} hysteresis={}", ceiling, hysteresis));
+        }
+
+        writing_ = false;
+        update_controls();
+        MessageBoxW(
+            window_,
+            std::format(
+                L"Requested {}% with a 5-point restart delta.\n\n"
+                L"This is the last successful request, not firmware "
+                L"readback.",
+                ceiling).c_str(),
+            L"Charge request sent",
+            MB_OK | MB_ICONINFORMATION);
     }
 
-    bool log_diagnostic(
+    bool log(
         const std::wstring_view stage,
         const std::wstring_view detail,
         const bool notify = false) {
@@ -1131,11 +812,11 @@ private:
         if (notify && !log_failure_reported_) {
             log_failure_reported_ = true;
             MessageBoxW(
-                popup_ != nullptr ? popup_ : window_,
+                window_,
                 std::format(
                     L"Diagnostics could not be written (Win32 {}). "
-                    L"The requested action can continue, but troubleshooting "
-                    L"details will be unavailable.\n\nExpected log path:\n{}",
+                    L"The action can continue, but diagnostics will be "
+                    L"unavailable.\n\nExpected log path:\n{}",
                     diagnostic_log_.last_error(),
                     diagnostic_log_.path()).c_str(),
                 L"Diagnostic log unavailable",
@@ -1144,184 +825,71 @@ private:
         return false;
     }
 
-    void open_diagnostic_log() {
-        if (!log_diagnostic(L"ui.open_log", L"Open log requested", true)) {
+    void open_log() {
+        if (!log(L"ui.open_log", L"Open log requested", true)) {
             return;
         }
-        const auto log_path = diagnostic_log_.path();
-        SHELLEXECUTEINFOW execute{
-            .cbSize = sizeof(execute),
-            .hwnd = window_,
-            .lpVerb = L"open",
-            .lpFile = log_path.c_str(),
-            .nShow = SW_SHOWNORMAL,
-        };
-        if (!ShellExecuteExW(&execute)) {
-            const DWORD error = GetLastError();
-            log_diagnostic(
+        const auto path = diagnostic_log_.path();
+        const auto result = reinterpret_cast<INT_PTR>(
+            ShellExecuteW(
+                window_, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        if (result <= 32) {
+            log(
                 L"log.open_failed",
-                std::format(L"Win32={}", error));
+                std::format(L"ShellExecute={}", result));
             MessageBoxW(
                 window_,
                 std::format(
-                    L"The diagnostic log could not be opened (Win32 {}).\n\n{}",
-                    error,
-                    log_path).c_str(),
+                    L"The diagnostic log could not be opened.\n\n{}",
+                    path).c_str(),
                 L"Open log failed",
                 MB_OK | MB_ICONERROR);
         }
     }
 
-    void position_popup() {
-        const UINT dpi = GetDpiForWindow(popup_);
-        RECT bounds{};
-        GetWindowRect(popup_, &bounds);
-        const int width = bounds.right - bounds.left;
-        const int height = bounds.bottom - bounds.top;
-        POINT cursor{};
-        GetCursorPos(&cursor);
-        const HMONITOR monitor =
-            MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO info{.cbSize = sizeof(info)};
-        GetMonitorInfoW(monitor, &info);
-        const int gap = MulDiv(12, dpi, 96);
-        const int left =
-            std::clamp(
-                cursor.x - width / 2,
-                info.rcWork.left + gap,
-                info.rcWork.right - width - gap);
-        const int top =
-            std::clamp(
-                cursor.y - height - gap,
-                info.rcWork.top + gap,
-                info.rcWork.bottom - height - gap);
-        SetWindowPos(
-            popup_,
-            HWND_TOPMOST,
-            left,
-            top,
-            0,
-            0,
-            SWP_NOSIZE | SWP_SHOWWINDOW);
-    }
-
-    void show_menu() {
-        HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, kMenuOpen, L"Open");
-        AppendMenuW(menu, MF_STRING, kMenuRefresh, L"Refresh");
-        AppendMenuW(menu, MF_STRING, kMenuOpenLog, L"Open log");
-        AppendMenuW(
-            menu,
-            MF_STRING | (settings_.start_with_windows ? MF_CHECKED : 0),
-            kMenuStartup,
-            L"Start with Windows");
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, kMenuAbout, L"About");
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, kMenuExit, L"Exit");
-
-        POINT cursor{};
-        GetCursorPos(&cursor);
-        SetForegroundWindow(window_);
-        const auto selection = TrackPopupMenu(
-            menu,
-            TPM_RIGHTBUTTON | TPM_RETURNCMD,
-            cursor.x,
-            cursor.y,
-            0,
+    void show_about() {
+        log(L"ui.about_opened", L"About requested", true);
+        MessageBoxW(
             window_,
-            nullptr);
-        DestroyMenu(menu);
-
-        switch (selection) {
-        case kMenuOpen:
-            toggle_popup();
-            break;
-        case kMenuRefresh:
-            refresh();
-            break;
-        case kMenuOpenLog:
-            open_diagnostic_log();
-            break;
-        case kMenuStartup:
-            settings_.start_with_windows =
-                !settings_.start_with_windows;
-            if (!settings_store_.set_start_with_windows(
-                    settings_.start_with_windows)) {
-                MessageBoxW(
-                    window_,
-                    L"Windows startup registration could not be changed.",
-                    L"Yoga Battery",
-                    MB_OK | MB_ICONERROR);
-                settings_.start_with_windows =
-                    !settings_.start_with_windows;
-            }
-            break;
-        case kMenuAbout:
-            log_diagnostic(
-                L"ui.about_opened",
-                std::format(L"log={}", diagnostic_log_.path()),
-                true);
-            MessageBoxW(
-                window_,
-                std::format(
-                    L"Yoga Battery Tray\n\n"
-                    L"A lightweight native Windows tray utility for the "
-                    L"supported Lenovo 83ED. Charge values are last-requested "
-                    L"values, not firmware readback. Each 40%, 60%, 80%, or "
-                    L"100% write requests UAC because QCOMBATTMGR is "
-                    L"admin-access-controlled. This unsigned portable build "
-                    L"cannot safely be trusted permanently.\n\n"
-                    L"Diagnostic log:\n{}\n\n"
-                    L"Independent project; not affiliated with Lenovo, "
-                    L"Qualcomm, or Microsoft.",
-                    diagnostic_log_.path()).c_str(),
-                L"About Yoga Battery",
-                MB_OK | MB_ICONINFORMATION);
-            break;
-        case kMenuExit:
-            finish_writer_if_complete();
-            if (writer_process_ != nullptr) {
-                MessageBoxW(
-                    window_,
-                    L"An elevated request is still in progress. Wait for its "
-                    L"completion before exiting.",
-                    L"Yoga Battery",
-                    MB_OK | MB_ICONINFORMATION);
-                break;
-            }
-            DestroyWindow(window_);
-            break;
-        default:
-            break;
-        }
+            std::format(
+                L"Yoga Battery\n\n"
+                L"Standalone elevated application. UAC is requested once at "
+                L"startup; writes then happen directly in this process. "
+                L"40/60/80/100 are fixed presets with hysteresis 5.\n\n"
+                L"The displayed charge limit is the last successful request, "
+                L"not firmware readback.\n\n"
+                L"Diagnostic log:\n{}",
+                diagnostic_log_.path()).c_str(),
+            L"About Yoga Battery",
+            MB_OK | MB_ICONINFORMATION);
     }
 
     HINSTANCE instance_;
     HWND window_ = nullptr;
-    HWND popup_ = nullptr;
-    HWND title_ = nullptr;
+    HWND admin_line_ = nullptr;
     HWND telemetry_line_ = nullptr;
     HWND adapter_line_ = nullptr;
     HWND power_line_ = nullptr;
     HWND energy_line_ = nullptr;
     HWND runtime_line_ = nullptr;
     HWND compatibility_line_ = nullptr;
-    HWND last_request_line_ = nullptr;
-    HWND last_request_note_ = nullptr;
+    HWND limit_line_ = nullptr;
+    HWND limit_note_ = nullptr;
+    HWND pending_line_ = nullptr;
     HWND warning_line_ = nullptr;
-    HWND preset40_button_ = nullptr;
-    HWND preset60_button_ = nullptr;
-    HWND preset80_button_ = nullptr;
-    HWND preset100_button_ = nullptr;
+    HWND limit_slider_ = nullptr;
+    HWND set_limit_button_ = nullptr;
+    HWND refresh_button_ = nullptr;
+    HWND open_log_button_ = nullptr;
+    HWND about_button_ = nullptr;
     HFONT font_ = nullptr;
     HFONT large_font_ = nullptr;
-    HANDLE writer_process_ = nullptr;
-    int pending_ceiling_ = 0;
-    int pending_hysteresis_ = 0;
-    UINT explorer_restart_message_ = 0;
+    HBRUSH background_brush_ = nullptr;
+    COLORREF brush_color_ = RGB(0, 0, 0);
     bool dark_mode_ = system_uses_dark_mode();
     bool log_failure_reported_ = false;
+    bool writing_ = false;
+    int pending_limit_ = 80;
     yoga::WindowsTelemetryProvider telemetry_provider_;
     yoga::UserSettingsStore settings_store_;
     yoga::WindowsDiagnosticLog diagnostic_log_;
@@ -1330,122 +898,12 @@ private:
     yoga::CompatibilityDecision compatibility_;
 };
 
-int run_apply_mode(const yoga::ApplyArguments& arguments) {
-    yoga::WindowsDiagnosticLog diagnostic_log;
-    const HWND tray_window = FindWindowW(kWindowClass, nullptr);
-    bool log_failure_reported = false;
-    const auto log_event = [&](
-        const std::wstring_view stage,
-        const std::wstring_view detail) {
-        if (tray_window != nullptr
-            && forward_child_diagnostic(tray_window, stage, detail)) {
-            return;
-        }
-        if (diagnostic_log.write(stage, detail)
-            || log_failure_reported) {
-            return;
-        }
-        log_failure_reported = true;
-        MessageBoxW(
-            nullptr,
-            std::format(
-                L"Diagnostics could not be written (Win32 {}). The hardware "
-                L"request can continue, but troubleshooting details will be "
-                L"unavailable.\n\nExpected log path:\n{}",
-                diagnostic_log.last_error(),
-                diagnostic_log.path()).c_str(),
-            L"Diagnostic log unavailable",
-            MB_OK | MB_ICONWARNING);
-    };
-    const auto fail = [&](const std::wstring& message) {
-        MessageBoxW(
-            nullptr,
-            message.c_str(),
-            L"Yoga Battery request failed",
-            MB_OK | MB_ICONERROR);
-        return 1;
-    };
-    if (arguments.mode != yoga::ApplyArguments::Mode::apply) {
-        return fail(L"Invalid apply arguments.");
-    }
-    log_event(
-        L"elevated.entered",
-        std::format(
-            L"mode=apply limit={} hysteresis={}",
-            arguments.ceiling,
-            arguments.hysteresis));
-    if (!yoga::is_process_elevated()) {
-        log_event(
-            L"elevated.failed",
-            L"process token is not elevated");
-        return fail(L"The writer mode must be launched with elevation.");
-    }
-    log_event(
-        L"elevated.confirmed",
-        L"administrator token present");
-
-    yoga::WindowsRegistryReader registry;
-    yoga::WindowsFileHasher hasher;
-    const auto compatibility = yoga::check_compatibility(
-        registry, hasher, yoga::windows_directory());
-    log_event(
-        compatibility.compatible
-            ? L"elevated.compatibility.passed"
-            : L"elevated.compatibility.failed",
-        compatibility.reason);
-    if (!compatibility.compatible) {
-        return fail(
-            L"No request was sent. " + compatibility.reason);
-    }
-
-    try {
-        const auto request = yoga::make_charge_request(
-            arguments.ceiling, arguments.hysteresis);
-        log_event(
-            L"driver.request.validated",
-            std::format(
-                L"size={} limit={} hysteresis={}",
-                sizeof(request),
-                arguments.ceiling,
-                arguments.hysteresis));
-        yoga::WindowsDeviceWriter writer(
-            [&](const std::wstring_view stage,
-                const std::wstring_view detail) {
-                log_event(stage, detail);
-            });
-        writer.write_charge_request(request);
-    } catch (const std::exception& error) {
-        std::string narrow(error.what());
-        log_event(
-            L"elevated.write.failed",
-            std::wstring(narrow.begin(), narrow.end()));
-        return fail(
-            std::wstring(narrow.begin(), narrow.end()));
-    }
-    log_event(
-        L"elevated.write.completed",
-        L"driver accepted the request");
-
-    MessageBoxW(
-        nullptr,
-        std::format(
-            L"The driver completed the request for {}% with a {}-point "
-            L"restart delta.\n\n"
-            L"This is not firmware readback. Confirm behavior by observing "
-            L"where charging stops.",
-            arguments.ceiling,
-            arguments.hysteresis).c_str(),
-        L"Yoga Battery request sent",
-        MB_OK | MB_ICONINFORMATION);
-    return 0;
-}
-
 }  // namespace
 
 int WINAPI wWinMain(
     HINSTANCE instance,
     HINSTANCE,
-    PWSTR,
+    PWSTR command_line,
     int) {
     INITCOMMONCONTROLSEX common_controls{
         .dwSize = sizeof(common_controls),
@@ -1453,45 +911,41 @@ int WINAPI wWinMain(
     };
     InitCommonControlsEx(&common_controls);
 
-    const auto arguments =
-        yoga::parse_command_line(application_arguments());
-    if (arguments.mode == yoga::ApplyArguments::Mode::invalid) {
+    if (command_line != nullptr && *command_line != L'\0') {
         MessageBoxW(
             nullptr,
-            arguments.error.c_str(),
+            L"This standalone application does not accept command-line "
+            L"options. No hidden writer mode or file input is supported.",
             L"Yoga Battery",
             MB_OK | MB_ICONERROR);
         return 1;
     }
-    if (arguments.mode == yoga::ApplyArguments::Mode::apply) {
-        return run_apply_mode(arguments);
-    }
-    if (yoga::is_process_elevated()) {
+    if (!yoga::is_process_elevated()) {
         MessageBoxW(
             nullptr,
-            L"The tray application must run without elevation. "
-            L"Use a Set button for a single elevated hardware request.",
-            L"Yoga Battery",
-            MB_OK | MB_ICONWARNING);
+            L"Yoga Battery must be approved through the Windows UAC prompt. "
+            L"An unelevated fallback is intentionally unavailable.",
+            L"Elevation required",
+            MB_OK | MB_ICONERROR);
         return 1;
     }
 
-    HANDLE mutex = CreateMutexW(
-        nullptr, TRUE, kSingleInstanceMutex);
-    if (mutex == nullptr) {
+    HANDLE instance_mutex =
+        CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
+    if (instance_mutex == nullptr) {
         return 1;
     }
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        CloseHandle(mutex);
+        CloseHandle(instance_mutex);
         return 0;
     }
 
-    TrayApplication app(instance);
+    MainWindow app(instance);
     if (!app.initialize()) {
-        CloseHandle(mutex);
+        CloseHandle(instance_mutex);
         return 1;
     }
     const int result = app.run();
-    CloseHandle(mutex);
+    CloseHandle(instance_mutex);
     return result;
 }

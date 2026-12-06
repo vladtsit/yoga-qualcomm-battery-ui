@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -21,6 +22,8 @@ inline constexpr std::wstring_view kDevicePath = L"\\\\.\\Global\\QCOMBATTMGR";
 inline constexpr std::uint32_t kRegistryStringType = 1;
 inline constexpr std::uint32_t kRegistryExpandStringType = 2;
 inline constexpr std::uint64_t kMaxDiagnosticLogBytes = 512 * 1024;
+inline constexpr std::array<int, 4> kSupportedChargeCeilings = {
+    40, 60, 80, 100};
 
 struct SystemPowerStatusLayout {
     std::uint8_t ACLineStatus;
@@ -79,24 +82,11 @@ bool should_rotate_diagnostic_log(
     std::uint64_t current_bytes,
     std::uint64_t maximum_bytes);
 std::optional<PresetValues> supported_preset_values(int ceiling);
+std::optional<std::size_t> supported_preset_index(int ceiling);
+std::optional<int> supported_preset_ceiling(std::size_t index);
 std::optional<int> parse_positive_decimal(std::wstring_view text);
 std::wstring format_decimal_one_place(double value);
 ChargeRequest make_charge_request(int ceiling, int hysteresis);
-
-struct ApplyArguments {
-    enum class Mode {
-        normal,
-        apply,
-        invalid
-    };
-
-    Mode mode = Mode::normal;
-    int ceiling = 0;
-    int hysteresis = 0;
-    std::wstring error;
-};
-
-ApplyArguments parse_command_line(const std::vector<std::wstring>& arguments);
 
 enum class BatteryState {
     unavailable,

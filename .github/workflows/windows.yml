@@ -86,6 +86,8 @@ jobs:
           Physical firmware behavior still requires validation on an exact Lenovo 83ED with BIOS NHCN62WW and the analyzed qcpmicglink driver. Follow the [physical validation matrix](https://github.com/vladtsit/yoga-qualcomm-battery-ui/blob/$env:RELEASE_TAG/README.md#physical-validation-still-required) before relying on this pre-release.
 
           - The public UI and writer accept only 40/5, 60/5, 80/5, and 100/5.
+          - v0.2.0 is a standalone elevated application: one UAC prompt at startup, no tray or repeated write prompts.
+          - The four-stop slider only selects a pending value; Set limit performs the direct write.
           - 80/5 and 100/5 are the source-utility baseline; 40/5 and 60/5 require physical firmware behavior validation.
           - There is no firmware readback; the UI stores and reports only the last requested values.
           - The portable ARM64 executable is unsigned, so SmartScreen or organizational policy may warn or block it.

@@ -70,7 +70,9 @@ target_include_directories(YogaBatteryTray PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
 target_link_libraries(YogaBatteryTray PRIVATE
     yoga_core
     bcrypt
+    ole32
     powrprof
+    shell32
     uxtheme
 )
 target_link_options(YogaBatteryTray PRIVATE /DYNAMICBASE /NXCOMPAT)
@@ -85,6 +87,14 @@ if(YOGA_BUILD_TESTS)
     target_compile_options(yoga_core_tests PRIVATE /W4 /WX /permissive- /utf-8)
     target_link_libraries(yoga_core_tests PRIVATE yoga_core)
     add_test(NAME yoga_core_tests COMMAND yoga_core_tests)
+    add_test(
+        NAME startup_elevation_invariants
+        COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive
+            -ExecutionPolicy Bypass
+            -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/Test-StartupElevation.ps1"
+            -Repository "${CMAKE_CURRENT_SOURCE_DIR}"
+            -Manifest "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryTray.manifest"
+    )
 endif()
 
 install(TARGETS YogaBatteryTray RUNTIME DESTINATION .)

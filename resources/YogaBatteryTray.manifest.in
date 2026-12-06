@@ -5,7 +5,7 @@
     processorArchitecture="*"
     name="vladtsit.YogaBatteryTray"
     type="win32"/>
-  <description>Native tray utility for supported Yoga 83ED battery telemetry and charge limits.</description>
+  <description>Standalone Yoga 83ED battery telemetry and charge-limit utility.</description>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity
@@ -20,7 +20,7 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
       </requestedPrivileges>
     </security>
   </trustInfo>

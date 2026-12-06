@@ -62,7 +62,6 @@ private:
 };
 
 struct UserSettings {
-    bool start_with_windows = false;
     std::optional<int> last_ceiling;
     std::optional<int> last_hysteresis;
 };
@@ -71,14 +70,11 @@ class UserSettingsStore {
 public:
     UserSettings load();
     bool save(const UserSettings& settings);
-    bool set_start_with_windows(bool enabled);
+    bool clear_legacy_startup_entry();
 
 private:
     static constexpr std::wstring_view kSettingsKey =
         L"Software\\YogaBatteryTray";
-    static constexpr std::wstring_view kRunKey =
-        L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    static constexpr std::wstring_view kRunName = L"YogaBatteryTray";
 };
 
 }  // namespace yoga

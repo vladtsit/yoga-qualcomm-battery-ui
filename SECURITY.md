@@ -1,47 +1,39 @@
 # Security
 
-## Supported configuration
+## Supported configuration and privilege model
 
-Charge control supports only the exact Lenovo 83ED, BIOS `NHCN62WW`, driver
-image path, and qcpmicglink SHA-256 documented in [README.md](README.md).
-Battery status has no model restriction. A mismatch, unreadable driver, or
-hashing failure must disable every Set preset and must not open the Qualcomm
-device.
+Charge control supports only Lenovo 83ED, BIOS `NHCN62WW`, the exact
+`qcpmicglink` image path, and the analyzed SHA-256 documented in
+[README.md](README.md). The only public commands are 40/5, 60/5, 80/5, and
+100/5. A compatibility mismatch disables writing and prevents the device from
+being opened.
 
-The normal tray runs without elevation. Exactly one user-confirmed elevated
-child performs a validated 12-byte request and exits. There is no service,
-driver modification, ACL change, privilege bypass, or persistent elevated
-process.
+The standalone manifest requests administrator elevation at startup. The
+process checks its token again before every write and fails closed if elevation
+is absent. There is no unelevated fallback, hidden writer child, relaunch, or
+runtime command-line input. This whole-process elevation is intentionally less
+least-privilege than a split tray/writer design; it is used to remove repeated
+UAC prompts while retaining a very small allowlisted write API.
 
-The public writer accepts only 40/5, 60/5, 80/5, and 100/5. The normal portable
-application is unsigned and remains unelevated until a user-approved Set
-action. A permanent trust-once bypass is intentionally not implemented.
+An unsigned portable executable is not permanently trusted. If a future
+installer provides a signed Program Files binary and a privileged broker or
+scheduled task, signing and secure task/service ACLs must be prerequisites.
 
 ## Reporting a vulnerability
 
-Use GitHub's private vulnerability reporting for this repository when it is
-available. Otherwise open a minimal issue without exploit details, credentials,
-serial numbers, full device dumps, or sensitive registry data. Describe:
+Use GitHub private vulnerability reporting when available. Otherwise open a
+minimal issue without exploit details, credentials, serial numbers, full
+registry dumps, or sensitive device data. Do not publicly post an arbitrary
+device payload or a compatibility-gate bypass.
 
-- affected version and CPU architecture;
-- whether it concerns telemetry, elevation, compatibility gating, packaging,
-  settings, or the charge request;
-- reproduction steps that do not send an unintended hardware request;
-- expected and observed behavior.
-
-Do not publicly post a bypass of the compatibility gates or an arbitrary-device
-IOCTL payload. Coordinate disclosure of firmware-facing issues with enough
-time for review and a no-write regression test.
+Describe the version, CPU architecture, affected stage, and non-writing
+reproduction. Coordinate firmware-facing disclosure with enough time for review
+and a no-write regression test.
 
 ## Hardware safety
 
-Stop testing if the supported machine enters an unexpected charging state.
-Remove or disable the application's Run entry, exit the tray, and avoid
-further charge requests. Do not edit the driver path/hash constants, alter the
-device ACL, use this application on a different model/driver, or treat a saved
-value as firmware readback.
-
-Physical firmware behavior is not established by compilation, static checks,
-emulation, or a successful `DeviceIoControl` return. The manual checks listed
-in the README must be performed on supported hardware before relying on a
-release.
+There is no firmware readback. A successful `DeviceIoControl` means only that
+the driver completed the request. Stop if the supported machine exhibits
+unexpected charging behavior, avoid further charge requests, and review the
+physical validation matrix. Do not edit compatibility constants, change the
+device ACL, or use the application on another model or driver.

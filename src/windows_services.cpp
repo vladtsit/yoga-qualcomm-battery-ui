@@ -4,6 +4,8 @@
 #include <bcrypt.h>
 #include <powrprof.h>
 #include <securitybaseapi.h>
+#include <knownfolders.h>
+#include <shlobj_core.h>
 
 #include <array>
 #include <algorithm>
@@ -88,16 +90,6 @@ std::wstring read_registry_string(
     }
     RegCloseKey(opened);
     return text;
-}
-
-std::wstring current_executable_path() {
-    std::vector<wchar_t> buffer(32768);
-    const DWORD length = GetModuleFileNameW(
-        nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-    if (length == 0 || length >= buffer.size()) {
-        return {};
-    }
-    return std::wstring(buffer.data(), length);
 }
 
 }  // namespace
@@ -336,20 +328,23 @@ bool is_process_elevated() {
 }
 
 WindowsDiagnosticLog::WindowsDiagnosticLog() {
-    std::array<wchar_t, 32768> root_buffer{};
-    const DWORD length = GetEnvironmentVariableW(
-        L"LOCALAPPDATA",
-        root_buffer.data(),
-        static_cast<DWORD>(root_buffer.size()));
-    if (length == 0
-        || length >= root_buffer.size()) {
+    PWSTR local_app_data = nullptr;
+    const HRESULT result = SHGetKnownFolderPath(
+        FOLDERID_LocalAppData,
+        KF_FLAG_CREATE,
+        nullptr,
+        &local_app_data);
+    if (FAILED(result) || local_app_data == nullptr) {
         path_ = L"%LOCALAPPDATA%\\YogaBatteryTray\\YogaBatteryTray.log";
-        last_error_ = GetLastError();
+        last_error_ = static_cast<unsigned long>(HRESULT_CODE(result));
+        if (local_app_data != nullptr) {
+            CoTaskMemFree(local_app_data);
+        }
         return;
     }
 
-    directory_ = std::wstring(root_buffer.data(), length)
-        + L"\\YogaBatteryTray";
+    directory_ = std::wstring(local_app_data) + L"\\YogaBatteryTray";
+    CoTaskMemFree(local_app_data);
     path_ = directory_ + L"\\YogaBatteryTray.log";
     old_path_ = path_ + L".old";
 }
@@ -490,9 +485,6 @@ unsigned long WindowsDiagnosticLog::last_error() const {
 
 UserSettings UserSettingsStore::load() {
     UserSettings settings;
-    settings.start_with_windows =
-        !read_registry_string(HKEY_CURRENT_USER, kRunKey, kRunName).empty();
-
     HKEY key = nullptr;
     if (RegOpenKeyExW(
             HKEY_CURRENT_USER,
@@ -564,44 +556,27 @@ bool UserSettingsStore::save(const UserSettings& settings) {
             && write_dword(L"LastHysteresis", *settings.last_hysteresis);
     }
     RegCloseKey(key);
-    return success && set_start_with_windows(settings.start_with_windows);
+    return success;
 }
 
-bool UserSettingsStore::set_start_with_windows(const bool enabled) {
+bool UserSettingsStore::clear_legacy_startup_entry() {
+    constexpr std::wstring_view kRunKey =
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    constexpr std::wstring_view kRunName = L"YogaBatteryTray";
     HKEY key = nullptr;
-    if (RegCreateKeyExW(
+    const LSTATUS open_result = RegOpenKeyExW(
             HKEY_CURRENT_USER,
             kRunKey.data(),
             0,
-            nullptr,
-            REG_OPTION_NON_VOLATILE,
             KEY_SET_VALUE,
-            nullptr,
-            &key,
-            nullptr) != ERROR_SUCCESS) {
-        return false;
+            &key);
+    if (open_result != ERROR_SUCCESS) {
+        return open_result == ERROR_FILE_NOT_FOUND
+            || open_result == ERROR_PATH_NOT_FOUND;
     }
-
-    bool success = false;
-    if (enabled) {
-        const auto executable = current_executable_path();
-        const auto command = L"\"" + executable + L"\"";
-        success = !executable.empty()
-            && RegSetValueExW(
-                key,
-                kRunName.data(),
-                0,
-                REG_SZ,
-                reinterpret_cast<const BYTE*>(command.c_str()),
-                static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)))
-                == ERROR_SUCCESS;
-    } else {
-        const LSTATUS result = RegDeleteValueW(key, kRunName.data());
-        success =
-            result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
-    }
+    const LSTATUS result = RegDeleteValueW(key, kRunName.data());
     RegCloseKey(key);
-    return success;
+    return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
 }
 
 }  // namespace yoga

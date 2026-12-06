@@ -115,6 +115,20 @@ void test_validation_and_request() {
         !yoga::supported_preset_values(90),
         "custom values are not accepted as presets");
     expect(
+        yoga::supported_preset_index(40).value_or(99)
+            == std::size_t{0}
+            && yoga::supported_preset_index(100).value_or(99)
+            == std::size_t{3},
+        "slider ceiling indexes cover first and last stops");
+    expect(
+        yoga::supported_preset_ceiling(1) == 60
+            && yoga::supported_preset_ceiling(2) == 80,
+        "slider stops resolve to middle ceilings");
+    expect(
+        !yoga::supported_preset_index(70)
+            && !yoga::supported_preset_ceiling(4),
+        "slider stops reject non-preset indexes and ceilings");
+    expect(
         yoga::format_decimal_one_place(12.34) == L"12.3",
         "positive values omit a leading plus");
     expect(
@@ -178,70 +192,6 @@ void test_parsing() {
         !yoga::parse_positive_decimal(L"999999999999999"),
         "overflow fails");
 
-    expect(
-        yoga::parse_command_line({}).mode
-            == yoga::ApplyArguments::Mode::normal,
-        "empty args select tray mode");
-    const auto apply = yoga::parse_command_line(
-        {L"--apply", L"--limit", L"80", L"--hysteresis", L"5"});
-    expect(
-        apply.mode == yoga::ApplyArguments::Mode::apply,
-        "apply arguments parse");
-    expect(
-        apply.ceiling == 80 && apply.hysteresis == 5,
-        "apply values parse");
-    expect(
-        yoga::parse_command_line({
-            L"--apply",
-            L"--limit",
-            L"40",
-            L"--hysteresis",
-            L"5"}).mode == yoga::ApplyArguments::Mode::apply,
-        "40/5 apply arguments parse");
-    expect(
-        yoga::parse_command_line({
-            L"--apply",
-            L"--limit",
-            L"60",
-            L"--hysteresis",
-            L"5"}).mode == yoga::ApplyArguments::Mode::apply,
-        "60/5 apply arguments parse");
-    expect(
-        yoga::parse_command_line({
-            L"--apply",
-            L"--limit",
-            L"100",
-            L"--hysteresis",
-            L"5"}).mode == yoga::ApplyArguments::Mode::apply,
-        "100/5 apply arguments parse");
-    expect(
-        yoga::parse_command_line({
-            L"--apply",
-            L"--limit",
-            L"90",
-            L"--hysteresis",
-            L"5"}).mode == yoga::ApplyArguments::Mode::invalid,
-        "custom apply ceiling is rejected");
-    expect(
-        yoga::parse_command_line({
-            L"--apply",
-            L"--limit",
-            L"80",
-            L"--hysteresis",
-            L"6"}).mode == yoga::ApplyArguments::Mode::invalid,
-        "custom apply hysteresis is rejected");
-    expect(
-        yoga::parse_command_line({L"--apply", L"--limit", L"80"}).mode
-            == yoga::ApplyArguments::Mode::invalid,
-        "partial arguments fail closed");
-    expect(
-        yoga::parse_command_line({
-            L"--apply",
-            L"--limit",
-            L"80",
-            L"--hysteresis",
-            L"80"}).mode == yoga::ApplyArguments::Mode::invalid,
-        "invalid relation fails closed");
 }
 
 void test_telemetry_unknowns() {
