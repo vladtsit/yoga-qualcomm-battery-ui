@@ -75,7 +75,13 @@ target_link_libraries(YogaBatteryTray PRIVATE
     shell32
     uxtheme
 )
-target_link_options(YogaBatteryTray PRIVATE /DYNAMICBASE /NXCOMPAT)
+target_link_options(
+    YogaBatteryTray
+    PRIVATE
+        /DYNAMICBASE
+        /NXCOMPAT
+        "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
+)
 set_target_properties(YogaBatteryTray PROPERTIES
     OUTPUT_NAME "YogaBatteryTray"
 )
