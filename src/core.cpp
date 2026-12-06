@@ -55,6 +55,14 @@ bool should_rotate_diagnostic_log(
     return maximum_bytes != 0 && current_bytes >= maximum_bytes;
 }
 
+std::optional<PresetValues> verified_preset_values(
+    const int ceiling) {
+    if (ceiling != 80 && ceiling != 100) {
+        return std::nullopt;
+    }
+    return PresetValues{ceiling, 5};
+}
+
 std::optional<int> parse_positive_decimal(std::wstring_view text) {
     if (text.empty()) {
         return std::nullopt;

@@ -92,6 +92,19 @@ void test_validation_and_request() {
     expect(
         !yoga::should_rotate_diagnostic_log(4096, 0),
         "zero maximum cannot rotate a diagnostic log");
+    const auto preset80 = yoga::verified_preset_values(80);
+    const auto preset100 = yoga::verified_preset_values(100);
+    expect(
+        preset80 && preset80->ceiling == 80 && preset80->hysteresis == 5,
+        "80 verified preset resolves to 80/5");
+    expect(
+        preset100
+            && preset100->ceiling == 100
+            && preset100->hysteresis == 5,
+        "100 verified preset resolves to 100/5");
+    expect(
+        !yoga::verified_preset_values(90),
+        "custom values are not hidden as verified presets");
 
     expect(
         yoga::validate_charge_values(80, 5).valid,

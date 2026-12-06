@@ -23,15 +23,23 @@ connection with the software or its use, including asserted hardware, firmware,
 battery, or battery-charging effects. The [LICENSE](LICENSE) contains the
 controlling terms.
 
+## v0.1.3 one-click presets
+
+Version 0.1.3 fixes confusing preset semantics. **Set 80%** and **Set 100%**
+are now one-click verified actions: each sets the ceiling and the 5-point
+hysteresis, then immediately enters the same validated Apply/UAC path. **Apply**
+remains available for custom values, including experimental combinations.
+Preset clicks still cannot write without passing all compatibility, hash, and
+elevation checks.
+
 ## v0.1.2 Apply diagnostics
 
 Version 0.1.2 fixes cases where **Apply** could appear to do nothing because a
 Shell/UAC cancellation, launch failure, missing process handle, or elevated
 writer failure was not surfaced. Apply now uses its popup as the Shell owner,
 allows normal Windows/UAC UI, reports every launch failure or cancellation, and
-records the child exit result. Preset buttons still select values only; one UAC
-prompt is requested only when Apply starts the access-controlled hardware
-write.
+records the child exit result. A custom-value write starts from **Apply**; the
+verified Set 80%/100% buttons also request one UAC prompt and write immediately.
 
 ## v0.1.1 compatibility fix
 
@@ -41,10 +49,12 @@ path could incorrectly disable presets and **Apply** when Windows stored
 as the raw stored string and compared exactly; other registry kinds are still
 rejected, and environment-variable expansion is not performed.
 
-Preset buttons only select values. **Apply** is the single hardware-write
-action and requests one UAC prompt. UAC remains required because the
-access-controlled Qualcomm device is writable only with administrator rights,
-matching the source PowerShell utility's `Open`/`Set` requirement.
+**Set 80%** and **Set 100%** are verified one-click writes that immediately
+request one UAC prompt. **Apply** is the hardware-write action for custom values
+and also requests one UAC prompt. Presets are not silent writes: UAC remains
+required because the access-controlled Qualcomm device is writable only with
+administrator rights, matching the source PowerShell utility's `Open`/`Set`
+requirement.
 
 ## Compatibility and safety boundary
 
@@ -63,7 +73,8 @@ There is no UI override. Telemetry remains available when compatibility fails.
 Windows Update changing the BIOS or driver must disable charge control until the
 new combination has been independently analyzed.
 
-The tray process runs unelevated. Apply relaunches the same executable as
+The tray process runs unelevated. A preset Set action or custom Apply relaunches
+the same executable as
 `--apply --limit N --hysteresis N` with `runas`, causing one UAC prompt for that
 single request. The elevated process validates everything again, sends one
 12-byte request to `\\.\Global\QCOMBATTMGR` using IOCTL `0x80092044`, and exits.
@@ -95,9 +106,10 @@ The log rotates once at 512 KiB to `YogaBatteryTray.log.old`; older data is
 replaced. If logging is unavailable, Apply and the Open log/About UI report
 the expected path and Windows error instead of silently discarding the failure.
 
-For a successful Apply, the log should progress through:
+For a successful preset or custom Apply, the log should progress through:
 
-1. `apply.clicked`, field validation, and compatibility pass;
+1. `ui.direct_preset` for Set 80%/100% when used, then `apply.clicked`, field
+   validation, and compatibility pass;
 2. `shell.execute.invoked`, `shell.child.started`, and the one elevated child;
 3. `elevated.confirmed`, `elevated.compatibility.passed`, and request
    validation;

@@ -413,20 +413,10 @@ private:
         case WM_COMMAND:
             switch (LOWORD(wparam)) {
             case kIdPreset80:
-                log_diagnostic(
-                    L"ui.preset_selected",
-                    L"limit=80 hysteresis=5");
-                set_control_text(ceiling_edit_, L"80");
-                set_control_text(hysteresis_edit_, L"5");
-                update_apply_state();
+                set_verified_preset(80);
                 return 0;
             case kIdPreset100:
-                log_diagnostic(
-                    L"ui.preset_selected",
-                    L"limit=100 hysteresis=5");
-                set_control_text(ceiling_edit_, L"100");
-                set_control_text(hysteresis_edit_, L"5");
-                update_apply_state();
+                set_verified_preset(100);
                 return 0;
             case kIdApply:
                 log_diagnostic(
@@ -653,7 +643,7 @@ private:
             make_static(278, L"Last requested: Not recorded");
         HWND selection_hint = make_static(
             306,
-            L"Presets select values. Apply writes and requests one UAC prompt.");
+            L"Set 80/100 are one-click writes. Apply is for custom values.");
         SetWindowPos(
             selection_hint,
             nullptr,
@@ -663,7 +653,7 @@ private:
             scale(24),
             SWP_NOZORDER);
         warning_line_ =
-            make_static(334, L"Apply requests one UAC prompt for the hardware write.");
+            make_static(334, L"Every Set/Apply write requests one UAC prompt.");
 
         auto make_button = [&](int x, int y, int width, int id, const wchar_t* text) {
             HWND control = CreateWindowExW(
@@ -683,8 +673,10 @@ private:
                 control, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
             return control;
         };
-        make_button(20, 370, 105, kIdPreset80, L"Select 80%");
-        make_button(135, 370, 105, kIdPreset100, L"Select 100%");
+        preset80_button_ =
+            make_button(20, 370, 105, kIdPreset80, L"Set 80%");
+        preset100_button_ =
+            make_button(135, 370, 105, kIdPreset100, L"Set 100%");
         HWND ceiling_label = make_static(417, L"Custom charge ceiling");
         SetWindowPos(
             ceiling_label,
@@ -741,6 +733,37 @@ private:
         }
         apply_theme();
         update_popup();
+    }
+
+    void set_verified_preset(const int ceiling) {
+        if (writer_process_ != nullptr) {
+            log_diagnostic(
+                L"ui.direct_preset.ignored",
+                L"writer already active");
+            return;
+        }
+        const auto values = yoga::verified_preset_values(ceiling);
+        if (!values) {
+            log_diagnostic(
+                L"ui.direct_preset.invalid",
+                std::format(L"limit={}", ceiling));
+            return;
+        }
+
+        log_diagnostic(
+            L"ui.direct_preset",
+            std::format(
+                L"limit={} hysteresis={}",
+                values->ceiling,
+                values->hysteresis));
+        set_control_text(
+            ceiling_edit_, std::to_wstring(values->ceiling));
+        set_control_text(
+            hysteresis_edit_, std::to_wstring(values->hysteresis));
+        update_apply_state();
+        UpdateWindow(ceiling_edit_);
+        UpdateWindow(hysteresis_edit_);
+        apply_values();
     }
 
     void apply_theme() {
@@ -856,6 +879,12 @@ private:
         EnableWindow(
             apply_button_,
             compatibility_.compatible && valid && writer_process_ == nullptr);
+        EnableWindow(
+            preset80_button_,
+            compatibility_.compatible && writer_process_ == nullptr);
+        EnableWindow(
+            preset100_button_,
+            compatibility_.compatible && writer_process_ == nullptr);
         if (writer_process_ != nullptr) {
             set_control_text(
                 warning_line_,
@@ -876,6 +905,12 @@ private:
     }
 
     void apply_values() {
+        if (writer_process_ != nullptr) {
+            log_diagnostic(
+                L"apply.ignored",
+                L"writer already active");
+            return;
+        }
         log_diagnostic(
             L"apply.clicked",
             L"reading editable field values before refresh",
@@ -1341,6 +1376,8 @@ private:
     HWND warning_line_ = nullptr;
     HWND ceiling_edit_ = nullptr;
     HWND hysteresis_edit_ = nullptr;
+    HWND preset80_button_ = nullptr;
+    HWND preset100_button_ = nullptr;
     HWND apply_button_ = nullptr;
     HFONT font_ = nullptr;
     HANDLE writer_process_ = nullptr;
