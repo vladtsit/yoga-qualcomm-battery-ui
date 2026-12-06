@@ -541,8 +541,19 @@ private:
             make_static(212, L"Checking compatibility...");
         last_request_line_ =
             make_static(278, L"Last requested: Not recorded");
+        HWND selection_hint = make_static(
+            306,
+            L"Presets select values. Apply writes and requests one UAC prompt.");
+        SetWindowPos(
+            selection_hint,
+            nullptr,
+            scale(20),
+            scale(306),
+            scale(350),
+            scale(24),
+            SWP_NOZORDER);
         warning_line_ =
-            make_static(334, L"80/100 with hysteresis 5 are verified presets.");
+            make_static(334, L"Apply requests one UAC prompt for the hardware write.");
 
         auto make_button = [&](int x, int y, int width, int id, const wchar_t* text) {
             HWND control = CreateWindowExW(
@@ -562,8 +573,8 @@ private:
                 control, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
             return control;
         };
-        make_button(20, 370, 105, kIdPreset80, L"80% preset");
-        make_button(135, 370, 105, kIdPreset100, L"100% preset");
+        make_button(20, 370, 105, kIdPreset80, L"Select 80%");
+        make_button(135, 370, 105, kIdPreset100, L"Select 100%");
         HWND ceiling_label = make_static(417, L"Custom charge ceiling");
         SetWindowPos(
             ceiling_label,

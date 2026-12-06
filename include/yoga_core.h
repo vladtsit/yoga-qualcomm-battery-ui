@@ -18,6 +18,8 @@ inline constexpr std::wstring_view kExpectedDriverSha256 =
     L"7C7FAE2426BD1C55DC62223BE321456BF8B5AFF7DB175B9645A0E69CCD8F748B";
 inline constexpr std::uint32_t kDeviceIoControlCode = 0x80092044U;
 inline constexpr std::wstring_view kDevicePath = L"\\\\.\\Global\\QCOMBATTMGR";
+inline constexpr std::uint32_t kRegistryStringType = 1;
+inline constexpr std::uint32_t kRegistryExpandStringType = 2;
 
 struct SystemPowerStatusLayout {
     std::uint8_t ACLineStatus;
@@ -66,6 +68,7 @@ struct ValidationResult {
 
 ValidationResult validate_charge_values(int ceiling, int hysteresis);
 bool is_experimental(int ceiling, int hysteresis);
+bool is_accepted_registry_string_kind(std::uint32_t kind);
 std::optional<int> parse_positive_decimal(std::wstring_view text);
 ChargeRequest make_charge_request(int ceiling, int hysteresis);
 

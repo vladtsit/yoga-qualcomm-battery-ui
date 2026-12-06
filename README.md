@@ -23,6 +23,19 @@ connection with the software or its use, including asserted hardware, firmware,
 battery, or battery-charging effects. The [LICENSE](LICENSE) contains the
 controlling terms.
 
+## v0.1.1 compatibility fix
+
+Version 0.1.1 fixes an issue where the exact supported `qcpmicglink` service
+path could incorrectly disable presets and **Apply** when Windows stored
+`ImagePath` as `REG_EXPAND_SZ`. Both `REG_SZ` and `REG_EXPAND_SZ` are now read
+as the raw stored string and compared exactly; other registry kinds are still
+rejected, and environment-variable expansion is not performed.
+
+Preset buttons only select values. **Apply** is the single hardware-write
+action and requests one UAC prompt. UAC remains required because the
+access-controlled Qualcomm device is writable only with administrator rights,
+matching the source PowerShell utility's `Open`/`Set` requirement.
+
 ## Compatibility and safety boundary
 
 Charge control is enabled only when all of these checks pass:

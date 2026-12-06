@@ -44,6 +44,11 @@ bool is_experimental(const int ceiling, const int hysteresis) {
     return (ceiling != 80 && ceiling != 100) || hysteresis != 5;
 }
 
+bool is_accepted_registry_string_kind(const std::uint32_t kind) {
+    return kind == kRegistryStringType
+        || kind == kRegistryExpandStringType;
+}
+
 std::optional<int> parse_positive_decimal(std::wstring_view text) {
     if (text.empty()) {
         return std::nullopt;

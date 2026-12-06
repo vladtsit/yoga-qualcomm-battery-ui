@@ -64,6 +64,24 @@ FakeRegistry supported_registry() {
 
 void test_validation_and_request() {
     expect(
+        yoga::is_accepted_registry_string_kind(
+            yoga::kRegistryStringType),
+        "REG_SZ is accepted without changing its raw text");
+    expect(
+        yoga::is_accepted_registry_string_kind(
+            yoga::kRegistryExpandStringType),
+        "REG_EXPAND_SZ is accepted without changing its raw text");
+    expect(
+        !yoga::is_accepted_registry_string_kind(0),
+        "REG_NONE is rejected");
+    expect(
+        !yoga::is_accepted_registry_string_kind(3),
+        "REG_BINARY is rejected");
+    expect(
+        !yoga::is_accepted_registry_string_kind(7),
+        "REG_MULTI_SZ is rejected");
+
+    expect(
         yoga::validate_charge_values(80, 5).valid,
         "80/5 is valid");
     expect(

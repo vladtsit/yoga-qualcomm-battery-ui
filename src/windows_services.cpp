@@ -65,7 +65,9 @@ std::wstring read_registry_string(
         nullptr,
         &bytes);
     std::wstring text;
-    if (result == ERROR_SUCCESS && type == REG_SZ && bytes >= sizeof(wchar_t)) {
+    if (result == ERROR_SUCCESS
+        && is_accepted_registry_string_kind(static_cast<std::uint32_t>(type))
+        && bytes >= sizeof(wchar_t)) {
         text.resize(bytes / sizeof(wchar_t));
         result = RegQueryValueExW(
             opened,
