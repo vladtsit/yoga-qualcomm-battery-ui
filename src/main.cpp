@@ -141,13 +141,13 @@ public:
         const int outer_height = client.bottom - client.top;
         const int left = monitor_info.rcWork.left
             + std::max(
-                0,
+                0L,
                 (monitor_info.rcWork.right
                     - monitor_info.rcWork.left
                     - outer_width) / 2);
         const int top = monitor_info.rcWork.top
             + std::max(
-                0,
+                0L,
                 (monitor_info.rcWork.bottom
                     - monitor_info.rcWork.top
                     - outer_height) / 2);
@@ -169,7 +169,7 @@ public:
             return false;
         }
 
-        if (!is_process_elevated()) {
+        if (!yoga::is_process_elevated()) {
             MessageBoxW(
                 window_,
                 L"The standalone application must run as administrator. "
@@ -462,7 +462,8 @@ private:
             scale(432),
             scale(34),
             window_,
-            reinterpret_cast<HMENU>(kIdLimitSlider),
+            reinterpret_cast<HMENU>(
+                static_cast<INT_PTR>(kIdLimitSlider)),
             instance_,
             nullptr);
         SendMessageW(limit_slider_, TBM_SETRANGE, TRUE, MAKELONG(0, 3));
@@ -614,13 +615,14 @@ private:
     }
 
     void update_pending_display() {
-        set_control_text(
-            pending_line_,
-            std::format(
-                settings_.last_ceiling
-                    ? L"Pending selection: {}%  •  not written yet"
-                    : L"Pending selection: {}%  •  no prior successful request",
-                pending_limit_));
+        const auto text = settings_.last_ceiling
+            ? std::format(
+                L"Pending selection: {}%  •  not written yet",
+                pending_limit_)
+            : std::format(
+                L"Pending selection: {}%  •  no prior successful request",
+                pending_limit_);
+        set_control_text(pending_line_, text);
     }
 
     void restore_pending_to_remembered() {
