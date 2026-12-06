@@ -249,7 +249,7 @@ WindowsDeviceWriter::WindowsDeviceWriter(StageCallback callback)
 void WindowsDeviceWriter::write_charge_request(
     const ChargeRequest& request) {
     if (request.enabled != 1
-        || !validate_charge_values(
+        || !validate_supported_charge_values(
             request.target_ceiling, request.restart_delta).valid) {
         throw std::invalid_argument("Invalid device request.");
     }
@@ -525,7 +525,7 @@ UserSettings UserSettingsStore::load() {
     RegCloseKey(key);
 
     if (settings.last_ceiling && settings.last_hysteresis
-        && !validate_charge_values(
+        && !validate_supported_charge_values(
             *settings.last_ceiling, *settings.last_hysteresis).valid) {
         settings.last_ceiling.reset();
         settings.last_hysteresis.reset();

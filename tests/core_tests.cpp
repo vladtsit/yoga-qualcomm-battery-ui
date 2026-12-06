@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -92,48 +93,60 @@ void test_validation_and_request() {
     expect(
         !yoga::should_rotate_diagnostic_log(4096, 0),
         "zero maximum cannot rotate a diagnostic log");
-    const auto preset80 = yoga::verified_preset_values(80);
-    const auto preset100 = yoga::verified_preset_values(100);
+    const auto preset40 = yoga::supported_preset_values(40);
+    const auto preset60 = yoga::supported_preset_values(60);
+    const auto preset80 = yoga::supported_preset_values(80);
+    const auto preset100 = yoga::supported_preset_values(100);
+    expect(
+        preset40 && preset40->ceiling == 40 && preset40->hysteresis == 5,
+        "40 preset resolves to 40/5");
+    expect(
+        preset60 && preset60->ceiling == 60 && preset60->hysteresis == 5,
+        "60 preset resolves to 60/5");
     expect(
         preset80 && preset80->ceiling == 80 && preset80->hysteresis == 5,
-        "80 verified preset resolves to 80/5");
+        "80 baseline preset resolves to 80/5");
     expect(
         preset100
             && preset100->ceiling == 100
             && preset100->hysteresis == 5,
-        "100 verified preset resolves to 100/5");
+        "100 baseline preset resolves to 100/5");
     expect(
-        !yoga::verified_preset_values(90),
-        "custom values are not hidden as verified presets");
+        !yoga::supported_preset_values(90),
+        "custom values are not accepted as presets");
+    expect(
+        yoga::format_decimal_one_place(12.34) == L"12.3",
+        "positive values omit a leading plus");
+    expect(
+        yoga::format_decimal_one_place(-12.34) == L"-12.3",
+        "negative values preserve the minus sign");
+    expect(
+        yoga::format_decimal_one_place(0.0) == L"0.0",
+        "zero remains 0.0");
 
     expect(
-        yoga::validate_charge_values(80, 5).valid,
-        "80/5 is valid");
+        yoga::validate_supported_charge_values(40, 5).valid,
+        "40/5 public preset is supported");
     expect(
-        yoga::validate_charge_values(100, 5).valid,
-        "100/5 is valid");
+        yoga::validate_supported_charge_values(60, 5).valid,
+        "60/5 public preset is supported");
     expect(
-        !yoga::validate_charge_values(1, 1).valid,
-        "hysteresis must be smaller than ceiling");
+        yoga::validate_supported_charge_values(80, 5).valid,
+        "80/5 public preset is supported");
     expect(
-        yoga::validate_charge_values(2, 1).valid,
-        "minimum valid custom range");
+        yoga::validate_supported_charge_values(100, 5).valid,
+        "100/5 public preset is supported");
     expect(
-        !yoga::validate_charge_values(101, 5).valid,
-        "ceiling above 100 is rejected");
+        !yoga::validate_supported_charge_values(90, 5).valid,
+        "custom public ceiling is rejected");
     expect(
-        !yoga::validate_charge_values(80, 21).valid,
-        "hysteresis above 20 is rejected");
-    expect(!yoga::is_experimental(80, 5), "80/5 is verified");
-    expect(!yoga::is_experimental(100, 5), "100/5 is verified");
-    expect(
-        yoga::is_experimental(90, 5),
-        "custom ceiling is experimental");
-    expect(
-        yoga::is_experimental(80, 3),
-        "custom hysteresis is experimental");
-
-    const auto request = yoga::make_charge_request(80, 7);
+        !yoga::validate_supported_charge_values(80, 6).valid,
+        "non-5 public hysteresis is rejected");
+    expect(yoga::is_experimental(40, 5), "40/5 is physically unverified");
+    expect(yoga::is_experimental(60, 5), "60/5 is physically unverified");
+    expect(!yoga::is_experimental(80, 5), "80/5 is source baseline");
+    expect(!yoga::is_experimental(100, 5), "100/5 is source baseline");
+    const auto request = yoga::make_charge_request(80, 5);
     expect(
         sizeof(yoga::SystemPowerStatusLayout) == 12,
         "SYSTEM_POWER_STATUS layout is 12 bytes");
@@ -143,7 +156,16 @@ void test_validation_and_request() {
     expect(sizeof(request) == 12, "request structure is 12 bytes");
     expect(request.enabled == 1, "request enables charge control");
     expect(request.target_ceiling == 80, "request includes ceiling");
-    expect(request.restart_delta == 7, "request includes restart delta");
+    expect(request.restart_delta == 5, "request includes fixed restart delta");
+    bool unsupported_request_rejected = false;
+    try {
+        static_cast<void>(yoga::make_charge_request(80, 7));
+    } catch (const std::invalid_argument&) {
+        unsupported_request_rejected = true;
+    }
+    expect(
+        unsupported_request_rejected,
+        "writer request builder rejects unsupported hysteresis");
 }
 
 void test_parsing() {
@@ -168,6 +190,46 @@ void test_parsing() {
     expect(
         apply.ceiling == 80 && apply.hysteresis == 5,
         "apply values parse");
+    expect(
+        yoga::parse_command_line({
+            L"--apply",
+            L"--limit",
+            L"40",
+            L"--hysteresis",
+            L"5"}).mode == yoga::ApplyArguments::Mode::apply,
+        "40/5 apply arguments parse");
+    expect(
+        yoga::parse_command_line({
+            L"--apply",
+            L"--limit",
+            L"60",
+            L"--hysteresis",
+            L"5"}).mode == yoga::ApplyArguments::Mode::apply,
+        "60/5 apply arguments parse");
+    expect(
+        yoga::parse_command_line({
+            L"--apply",
+            L"--limit",
+            L"100",
+            L"--hysteresis",
+            L"5"}).mode == yoga::ApplyArguments::Mode::apply,
+        "100/5 apply arguments parse");
+    expect(
+        yoga::parse_command_line({
+            L"--apply",
+            L"--limit",
+            L"90",
+            L"--hysteresis",
+            L"5"}).mode == yoga::ApplyArguments::Mode::invalid,
+        "custom apply ceiling is rejected");
+    expect(
+        yoga::parse_command_line({
+            L"--apply",
+            L"--limit",
+            L"80",
+            L"--hysteresis",
+            L"6"}).mode == yoga::ApplyArguments::Mode::invalid,
+        "custom apply hysteresis is rejected");
     expect(
         yoga::parse_command_line({L"--apply", L"--limit", L"80"}).mode
             == yoga::ApplyArguments::Mode::invalid,

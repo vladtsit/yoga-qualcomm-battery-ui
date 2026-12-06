@@ -72,14 +72,15 @@ struct PresetValues {
     int hysteresis = 0;
 };
 
-ValidationResult validate_charge_values(int ceiling, int hysteresis);
+ValidationResult validate_supported_charge_values(int ceiling, int hysteresis);
 bool is_experimental(int ceiling, int hysteresis);
 bool is_accepted_registry_string_kind(std::uint32_t kind);
 bool should_rotate_diagnostic_log(
     std::uint64_t current_bytes,
     std::uint64_t maximum_bytes);
-std::optional<PresetValues> verified_preset_values(int ceiling);
+std::optional<PresetValues> supported_preset_values(int ceiling);
 std::optional<int> parse_positive_decimal(std::wstring_view text);
+std::wstring format_decimal_one_place(double value);
 ChargeRequest make_charge_request(int ceiling, int hysteresis);
 
 struct ApplyArguments {

@@ -1,6 +1,7 @@
 #include "yoga_core.h"
 
 #include <cwctype>
+#include <format>
 #include <limits>
 #include <stdexcept>
 
@@ -27,15 +28,15 @@ bool starts_with(std::wstring_view text, std::wstring_view prefix) {
 
 }  // namespace
 
-ValidationResult validate_charge_values(const int ceiling, const int hysteresis) {
-    if (ceiling < 1 || ceiling > 100) {
-        return {false, L"Ceiling must be between 1% and 100%."};
-    }
-    if (hysteresis < 1 || hysteresis > 20) {
-        return {false, L"Hysteresis must be between 1 and 20 percentage points."};
-    }
-    if (hysteresis >= ceiling) {
-        return {false, L"Hysteresis must be smaller than the ceiling."};
+ValidationResult validate_supported_charge_values(
+    const int ceiling,
+    const int hysteresis) {
+    const auto preset = supported_preset_values(ceiling);
+    if (!preset || hysteresis != preset->hysteresis) {
+        return {
+            false,
+            L"Supported charge presets are 40%, 60%, 80%, and 100% "
+            L"with a fixed 5-point hysteresis."};
     }
     return {true, L""};
 }
@@ -55,9 +56,12 @@ bool should_rotate_diagnostic_log(
     return maximum_bytes != 0 && current_bytes >= maximum_bytes;
 }
 
-std::optional<PresetValues> verified_preset_values(
+std::optional<PresetValues> supported_preset_values(
     const int ceiling) {
-    if (ceiling != 80 && ceiling != 100) {
+    if (ceiling != 40
+        && ceiling != 60
+        && ceiling != 80
+        && ceiling != 100) {
         return std::nullopt;
     }
     return PresetValues{ceiling, 5};
@@ -82,8 +86,12 @@ std::optional<int> parse_positive_decimal(std::wstring_view text) {
     return value;
 }
 
+std::wstring format_decimal_one_place(const double value) {
+    return std::format(L"{:.1f}", value);
+}
+
 ChargeRequest make_charge_request(const int ceiling, const int hysteresis) {
-    if (!validate_charge_values(ceiling, hysteresis).valid) {
+    if (!validate_supported_charge_values(ceiling, hysteresis).valid) {
         throw std::invalid_argument("Invalid charge request.");
     }
     return {
@@ -104,7 +112,8 @@ ApplyArguments parse_command_line(const std::vector<std::wstring>& arguments) {
             ApplyArguments::Mode::invalid,
             0,
             0,
-            L"Usage: YogaBatteryTray.exe --apply --limit N --hysteresis N"};
+            L"Usage: YogaBatteryTray.exe --apply --limit {40|60|80|100} "
+            L"--hysteresis 5"};
     }
 
     const auto ceiling = parse_positive_decimal(arguments[2]);
@@ -117,7 +126,8 @@ ApplyArguments parse_command_line(const std::vector<std::wstring>& arguments) {
             L"Charge arguments must be decimal integers."};
     }
 
-    const auto validation = validate_charge_values(*ceiling, *hysteresis);
+    const auto validation =
+        validate_supported_charge_values(*ceiling, *hysteresis);
     if (!validation.valid) {
         return {ApplyArguments::Mode::invalid, 0, 0, validation.message};
     }

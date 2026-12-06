@@ -36,9 +36,8 @@ constexpr wchar_t kSingleInstanceMutex[] =
 
 constexpr int kIdPreset80 = 1001;
 constexpr int kIdPreset100 = 1002;
-constexpr int kIdCeiling = 1003;
-constexpr int kIdHysteresis = 1004;
-constexpr int kIdApply = 1005;
+constexpr int kIdPreset40 = 1003;
+constexpr int kIdPreset60 = 1004;
 
 constexpr int kMenuOpen = 2001;
 constexpr int kMenuRefresh = 2002;
@@ -46,15 +45,6 @@ constexpr int kMenuStartup = 2003;
 constexpr int kMenuAbout = 2004;
 constexpr int kMenuExit = 2005;
 constexpr int kMenuOpenLog = 2006;
-
-std::wstring trim(std::wstring text) {
-    const auto first = text.find_first_not_of(L" \t\r\n");
-    if (first == std::wstring::npos) {
-        return {};
-    }
-    const auto last = text.find_last_not_of(L" \t\r\n");
-    return text.substr(first, last - first + 1);
-}
 
 std::vector<std::wstring> application_arguments() {
     int count = 0;
@@ -65,14 +55,6 @@ std::vector<std::wstring> application_arguments() {
         result.emplace_back(raw.get()[index]);
     }
     return result;
-}
-
-std::wstring text_from_control(HWND control) {
-    const int length = GetWindowTextLengthW(control);
-    std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
-    GetWindowTextW(control, text.data(), length + 1);
-    text.resize(static_cast<std::size_t>(std::max(0, length)));
-    return text;
 }
 
 void set_control_text(HWND control, const std::wstring_view text) {
@@ -126,7 +108,7 @@ std::wstring decimal_text(const std::optional<double> value) {
     if (!value) {
         return L"Unavailable";
     }
-    return std::format(L"{:+.1f}", *value);
+    return yoga::format_decimal_one_place(*value);
 }
 
 bool forward_child_diagnostic(
@@ -182,6 +164,9 @@ public:
     }
 
     ~TrayApplication() {
+        if (large_font_ != nullptr) {
+            DeleteObject(large_font_);
+        }
         if (font_ != nullptr) {
             DeleteObject(font_);
         }
@@ -412,24 +397,17 @@ private:
             return 0;
         case WM_COMMAND:
             switch (LOWORD(wparam)) {
+            case kIdPreset40:
+                set_supported_preset(40);
+                return 0;
+            case kIdPreset60:
+                set_supported_preset(60);
+                return 0;
             case kIdPreset80:
-                set_verified_preset(80);
+                set_supported_preset(80);
                 return 0;
             case kIdPreset100:
-                set_verified_preset(100);
-                return 0;
-            case kIdApply:
-                log_diagnostic(
-                    L"ui.apply_command",
-                    L"Apply button command received",
-                    true);
-                apply_values();
-                return 0;
-            case kIdCeiling:
-            case kIdHysteresis:
-                if (HIWORD(wparam) == EN_CHANGE) {
-                    update_apply_state();
-                }
+                set_supported_preset(100);
                 return 0;
             default:
                 break;
@@ -577,8 +555,8 @@ private:
 
     void create_popup() {
         const UINT dpi = GetDpiForSystem();
-        const int width = MulDiv(390, dpi, 96);
-        const int height = MulDiv(510, dpi, 96);
+        const int width = MulDiv(420, dpi, 96);
+        const int height = MulDiv(445, dpi, 96);
         popup_ = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             kPopupClass,
@@ -598,73 +576,56 @@ private:
         const UINT dpi = GetDpiForWindow(popup_);
         auto scale = [dpi](int value) { return MulDiv(value, dpi, 96); };
         font_ = CreateFontW(
-            -scale(14),
-            0,
-            0,
-            0,
-            FW_NORMAL,
-            FALSE,
-            FALSE,
-            FALSE,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            DEFAULT_PITCH | FF_DONTCARE,
-            L"Segoe UI");
+            -scale(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        large_font_ = CreateFontW(
+            -scale(28), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
-        auto make_static = [&](int y, const wchar_t* text, int id = 0) {
+        auto make_static = [&](
+            int y,
+            const wchar_t* text,
+            int height = 24,
+            bool multiline = false,
+            HFONT font = nullptr) {
             HWND control = CreateWindowExW(
                 0,
                 L"STATIC",
                 text,
-                WS_CHILD | WS_VISIBLE | SS_LEFT,
+                WS_CHILD | WS_VISIBLE | SS_LEFT
+                    | (multiline ? SS_EDITCONTROL : 0),
                 scale(20),
                 scale(y),
-                scale(350),
-                scale(24),
+                scale(380),
+                scale(height),
                 popup_,
-                reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                nullptr,
                 instance_,
                 nullptr);
             SendMessageW(
-                control, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+                control,
+                WM_SETFONT,
+                reinterpret_cast<WPARAM>(
+                    font != nullptr ? font : font_),
+                TRUE);
             return control;
         };
-        title_ = make_static(17, L"Yoga Battery");
-        telemetry_line_ = make_static(60, L"Reading battery status...");
-        adapter_line_ = make_static(88, L"Adapter: Unavailable");
-        power_line_ = make_static(116, L"Battery power: Unavailable");
-        energy_line_ = make_static(144, L"Remaining: Unavailable");
-        runtime_line_ = make_static(172, L"Runtime: Unavailable");
-        compatibility_line_ =
-            make_static(212, L"Checking compatibility...");
-        last_request_line_ =
-            make_static(278, L"Last requested: Not recorded");
-        HWND selection_hint = make_static(
-            306,
-            L"Set 80/100 are one-click writes. Apply is for custom values.");
-        SetWindowPos(
-            selection_hint,
-            nullptr,
-            scale(20),
-            scale(306),
-            scale(350),
-            scale(24),
-            SWP_NOZORDER);
-        warning_line_ =
-            make_static(334, L"Every Set/Apply write requests one UAC prompt.");
-
-        auto make_button = [&](int x, int y, int width, int id, const wchar_t* text) {
+        auto make_button = [&](
+            int x,
+            int id,
+            const wchar_t* text) {
             HWND control = CreateWindowExW(
                 0,
                 L"BUTTON",
                 text,
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP
+                    | BS_AUTOCHECKBOX | BS_PUSHLIKE,
                 scale(x),
-                scale(y),
-                scale(width),
-                scale(34),
+                scale(340),
+                scale(84),
+                scale(38),
                 popup_,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
                 instance_,
@@ -673,76 +634,51 @@ private:
                 control, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
             return control;
         };
-        preset80_button_ =
-            make_button(20, 370, 105, kIdPreset80, L"Set 80%");
-        preset100_button_ =
-            make_button(135, 370, 105, kIdPreset100, L"Set 100%");
-        HWND ceiling_label = make_static(417, L"Custom charge ceiling");
-        SetWindowPos(
-            ceiling_label,
-            nullptr,
-            scale(20),
-            scale(417),
-            scale(120),
-            scale(22),
-            SWP_NOZORDER);
-        ceiling_edit_ = CreateWindowExW(
-            WS_EX_CLIENTEDGE,
-            L"EDIT",
-            settings_.last_ceiling
-                ? std::to_wstring(*settings_.last_ceiling).c_str()
-                : L"80",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER,
-            scale(20),
-            scale(442),
-            scale(100),
-            scale(30),
-            popup_,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdCeiling)),
-            instance_,
-            nullptr);
-        HWND hysteresis_label = make_static(417, L"Hysteresis");
-        SetWindowPos(
-            hysteresis_label,
-            nullptr,
-            scale(150),
-            scale(417),
-            scale(100),
-            scale(22),
-            SWP_NOZORDER);
-        hysteresis_edit_ = CreateWindowExW(
-            WS_EX_CLIENTEDGE,
-            L"EDIT",
-            settings_.last_hysteresis
-                ? std::to_wstring(*settings_.last_hysteresis).c_str()
-                : L"5",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER,
-            scale(150),
-            scale(442),
-            scale(100),
-            scale(30),
-            popup_,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdHysteresis)),
-            instance_,
-            nullptr);
-        apply_button_ = make_button(270, 438, 100, kIdApply, L"Apply");
 
-        for (HWND control : {ceiling_edit_, hysteresis_edit_}) {
-            SendMessageW(
-                control, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
-        }
+        title_ = make_static(16, L"Yoga Battery", 26);
+        telemetry_line_ =
+            make_static(52, L"Reading battery status...", 34);
+        adapter_line_ =
+            make_static(90, L"Adapter: Unavailable");
+        power_line_ =
+            make_static(116, L"Battery power: Unavailable");
+        energy_line_ =
+            make_static(142, L"Remaining energy: Unavailable");
+        runtime_line_ =
+            make_static(168, L"Runtime: Unavailable");
+        compatibility_line_ =
+            make_static(196, L"Checking compatibility...", 30, true);
+        make_static(230, L"Charge limit", 24);
+        last_request_line_ =
+            make_static(250, L"Not requested", 42, false, large_font_);
+        last_request_note_ = make_static(
+            292,
+            L"Last successful request;\r\n"
+            L"firmware readback unavailable.",
+            38,
+            true);
+        preset40_button_ = make_button(20, kIdPreset40, L"Set 40%");
+        preset60_button_ = make_button(112, kIdPreset60, L"Set 60%");
+        preset80_button_ = make_button(204, kIdPreset80, L"Set 80%");
+        preset100_button_ = make_button(296, kIdPreset100, L"Set 100%");
+        warning_line_ = make_static(
+            388,
+            L"One UAC prompt per write • no firmware readback",
+            36,
+            true);
+
         apply_theme();
         update_popup();
     }
 
-    void set_verified_preset(const int ceiling) {
+    void set_supported_preset(const int ceiling) {
         if (writer_process_ != nullptr) {
             log_diagnostic(
                 L"ui.direct_preset.ignored",
                 L"writer already active");
             return;
         }
-        const auto values = yoga::verified_preset_values(ceiling);
+        const auto values = yoga::supported_preset_values(ceiling);
         if (!values) {
             log_diagnostic(
                 L"ui.direct_preset.invalid",
@@ -756,14 +692,8 @@ private:
                 L"limit={} hysteresis={}",
                 values->ceiling,
                 values->hysteresis));
-        set_control_text(
-            ceiling_edit_, std::to_wstring(values->ceiling));
-        set_control_text(
-            hysteresis_edit_, std::to_wstring(values->hysteresis));
         update_apply_state();
-        UpdateWindow(ceiling_edit_);
-        UpdateWindow(hysteresis_edit_);
-        apply_values();
+        apply_values(values->ceiling, values->hysteresis);
     }
 
     void apply_theme() {
@@ -773,11 +703,10 @@ private:
         const auto theme =
             dark_mode_ ? L"DarkMode_Explorer" : L"Explorer";
         for (HWND control : {
+                 preset40_button_,
+                 preset60_button_,
                  GetDlgItem(popup_, kIdPreset80),
-                 GetDlgItem(popup_, kIdPreset100),
-                 ceiling_edit_,
-                 hysteresis_edit_,
-                 apply_button_}) {
+                 GetDlgItem(popup_, kIdPreset100)}) {
             SetWindowTheme(control, theme, nullptr);
         }
     }
@@ -785,6 +714,10 @@ private:
     void rebuild_popup_controls() {
         while (HWND child = GetTopWindow(popup_)) {
             DestroyWindow(child);
+        }
+        if (large_font_ != nullptr) {
+            DeleteObject(large_font_);
+            large_font_ = nullptr;
         }
         if (font_ != nullptr) {
             DeleteObject(font_);
@@ -844,67 +777,70 @@ private:
             runtime_line_, L"Runtime: " + runtime_text(telemetry_.runtime_seconds));
         set_control_text(
             compatibility_line_,
-            (compatibility_.compatible
-                ? L"Apply available: "
-                : L"Apply disabled: ")
-                + compatibility_.reason);
+            compatibility_.compatible
+                ? L"Ready • supported hardware"
+                : L"Blocked • strict compatibility check failed");
 
-        if (settings_.last_ceiling && settings_.last_hysteresis) {
+        if (settings_.last_ceiling && settings_.last_hysteresis
+            && yoga::validate_supported_charge_values(
+                *settings_.last_ceiling,
+                *settings_.last_hysteresis).valid) {
             set_control_text(
                 last_request_line_,
-                std::format(
-                    L"Last requested: {}%, restart delta {} pt",
-                    *settings_.last_ceiling,
-                    *settings_.last_hysteresis));
+                std::format(L"{}%", *settings_.last_ceiling));
         } else {
-            set_control_text(
-                last_request_line_,
-                L"Last requested: Not recorded");
+            set_control_text(last_request_line_, L"Not requested");
         }
+        set_control_text(
+            last_request_note_,
+            L"Last successful request;\r\n"
+            L"firmware readback unavailable.");
         update_apply_state();
+        update_preset_selection();
         InvalidateRect(popup_, nullptr, TRUE);
     }
 
-    void update_apply_state() {
-        if (ceiling_edit_ == nullptr || hysteresis_edit_ == nullptr) {
+    void update_preset_selection() {
+        if (last_request_line_ == nullptr) {
             return;
         }
-        const auto ceiling =
-            yoga::parse_positive_decimal(text_from_control(ceiling_edit_));
-        const auto hysteresis =
-            yoga::parse_positive_decimal(text_from_control(hysteresis_edit_));
-        const bool valid =
-            ceiling && hysteresis
-            && yoga::validate_charge_values(*ceiling, *hysteresis).valid;
-        EnableWindow(
-            apply_button_,
-            compatibility_.compatible && valid && writer_process_ == nullptr);
-        EnableWindow(
-            preset80_button_,
-            compatibility_.compatible && writer_process_ == nullptr);
-        EnableWindow(
-            preset100_button_,
-            compatibility_.compatible && writer_process_ == nullptr);
+        const int remembered =
+            settings_.last_ceiling.value_or(0);
+        SendMessageW(
+            preset40_button_, BM_SETCHECK,
+            remembered == 40 ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(
+            preset60_button_, BM_SETCHECK,
+            remembered == 60 ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(
+            preset80_button_, BM_SETCHECK,
+            remembered == 80 ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(
+            preset100_button_, BM_SETCHECK,
+            remembered == 100 ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
+
+    void update_apply_state() {
+        const bool write_available =
+            compatibility_.compatible && writer_process_ == nullptr;
+        EnableWindow(preset40_button_, write_available);
+        EnableWindow(preset60_button_, write_available);
+        EnableWindow(preset80_button_, write_available);
+        EnableWindow(preset100_button_, write_available);
         if (writer_process_ != nullptr) {
             set_control_text(
                 warning_line_,
                 L"An elevated request is in progress.");
-        } else if (valid && yoga::is_experimental(*ceiling, *hysteresis)) {
-            set_control_text(
-                warning_line_,
-                L"Experimental: only 80/100 with hysteresis 5 are verified.");
-        } else if (valid) {
-            set_control_text(
-                warning_line_,
-                L"Verified preset combination. No firmware readback exists.");
         } else {
             set_control_text(
                 warning_line_,
-                L"Enter ceiling 1-100 and hysteresis 1-20 below the ceiling.");
+                L"One UAC prompt per write • no firmware readback.\r\n"
+                L"40% and 60% still require physical validation.");
         }
     }
 
-    void apply_values() {
+    void apply_values(const int ceiling, const int hysteresis) {
+        update_preset_selection();
         if (writer_process_ != nullptr) {
             log_diagnostic(
                 L"apply.ignored",
@@ -913,18 +849,13 @@ private:
         }
         log_diagnostic(
             L"apply.clicked",
-            L"reading editable field values before refresh",
+            std::format(
+                L"limit={} hysteresis={}",
+                ceiling,
+                hysteresis),
             true);
-        const auto ceiling =
-            yoga::parse_positive_decimal(
-                trim(text_from_control(ceiling_edit_)));
-        const auto hysteresis =
-            yoga::parse_positive_decimal(
-                trim(text_from_control(hysteresis_edit_)));
         const auto validation =
-            ceiling && hysteresis
-                ? yoga::validate_charge_values(*ceiling, *hysteresis)
-                : yoga::ValidationResult{false, L"Both values must be decimal integers."};
+            yoga::validate_supported_charge_values(ceiling, hysteresis);
         if (!validation.valid) {
             log_diagnostic(
                 L"apply.validation.failed",
@@ -932,7 +863,7 @@ private:
             MessageBoxW(
                 popup_,
                 validation.message.c_str(),
-                L"Invalid charge request",
+                L"Invalid preset request",
                 MB_OK | MB_ICONWARNING);
             return;
         }
@@ -940,8 +871,8 @@ private:
             L"apply.validation.passed",
             std::format(
                 L"limit={} hysteresis={}",
-                *ceiling,
-                *hysteresis));
+                ceiling,
+                hysteresis));
 
         refresh();
         log_diagnostic(
@@ -958,18 +889,19 @@ private:
             return;
         }
 
-        if (yoga::is_experimental(*ceiling, *hysteresis)) {
+        if (yoga::is_experimental(ceiling, hysteresis)) {
             log_diagnostic(
                 L"apply.experimental.prompted",
                 std::format(
                     L"limit={} hysteresis={}",
-                    *ceiling,
-                    *hysteresis));
+                    ceiling,
+                    hysteresis));
             if (MessageBoxW(
                 popup_,
-                L"This combination is experimental. Only 80/100 with a 5-point "
-                L"hysteresis were verified by the source utility.\n\n"
-                L"Continue and request the custom values?",
+                L"This 40% or 60% preset is newly requested and its firmware "
+                L"behavior still needs physical validation. The source utility "
+                L"baseline is 80/100 with a 5-point hysteresis.\n\n"
+                L"Continue with this preset?",
                 L"Experimental charge setting",
                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2)
                 != IDYES) {
@@ -986,8 +918,8 @@ private:
         const auto parameters =
             std::format(
                 L"--apply --limit {} --hysteresis {}",
-                *ceiling,
-                *hysteresis);
+                ceiling,
+                hysteresis);
         std::vector<wchar_t> executable(32768);
         const DWORD length = GetModuleFileNameW(
             nullptr,
@@ -1002,7 +934,7 @@ private:
                 popup_,
                 L"Could not locate the application executable. See the "
                 L"diagnostic log from the tray menu.",
-                L"Apply failed",
+                L"Set failed",
                 MB_OK | MB_ICONERROR);
             return;
         }
@@ -1020,8 +952,8 @@ private:
             L"shell.execute.invoked",
             std::format(
                 L"verb=runas limit={} hysteresis={}",
-                *ceiling,
-                *hysteresis));
+                ceiling,
+                hysteresis));
         const bool launch_succeeded = ShellExecuteExW(&execute);
         const DWORD launch_error =
             launch_succeeded ? 0 : GetLastError();
@@ -1036,7 +968,7 @@ private:
                     L"The elevation request was cancelled or denied. No "
                     L"charge request was sent.\n\nSee Open log for "
                     L"diagnostics.",
-                    L"Apply cancelled",
+                    L"Set cancelled",
                     MB_OK | MB_ICONINFORMATION);
             } else {
                 log_diagnostic(
@@ -1048,7 +980,7 @@ private:
                         L"Could not launch the elevated writer (Win32 {}). "
                         L"See Open log for diagnostics.",
                         error).c_str(),
-                    L"Apply failed",
+                    L"Set failed",
                     MB_OK | MB_ICONERROR);
             }
             return;
@@ -1062,14 +994,14 @@ private:
                 L"Windows reported a successful launch but did not return "
                 L"the elevated process handle. No completion can be "
                 L"confirmed; use Open log for diagnostics.",
-                L"Apply result unknown",
+                L"Set result unknown",
                 MB_OK | MB_ICONERROR);
             return;
         }
 
         writer_process_ = execute.hProcess;
-        pending_ceiling_ = *ceiling;
-        pending_hysteresis_ = *hysteresis;
+        pending_ceiling_ = ceiling;
+        pending_hysteresis_ = hysteresis;
         update_apply_state();
         log_diagnostic(
             L"shell.child.started",
@@ -1088,7 +1020,7 @@ private:
                 L"The elevated writer started, but completion monitoring "
                 L"could not be configured. Wait for the elevated window and "
                 L"then reopen the tray application; see Open log.",
-                L"Apply monitoring failed",
+                L"Set monitoring failed",
                 MB_OK | MB_ICONERROR);
             return;
         }
@@ -1119,7 +1051,7 @@ private:
                 window_,
                 L"Windows could not monitor the elevated writer. See Open log "
                 L"for diagnostics.",
-                L"Apply result unknown",
+                L"Set result unknown",
                 MB_OK | MB_ICONERROR);
             return;
         }
@@ -1140,7 +1072,7 @@ private:
                 window_,
                 L"Could not read the elevated writer exit code. See Open log "
                 L"for diagnostics.",
-                L"Apply result unknown",
+                L"Set result unknown",
                 MB_OK | MB_ICONERROR);
             return;
         }
@@ -1181,7 +1113,7 @@ private:
                     L"confirming a completed request. No last-request values "
                     L"were saved. Use Open log for diagnostics.",
                     exit_code).c_str(),
-                L"Apply failed",
+                L"Set failed",
                 MB_OK | MB_ICONERROR);
         }
         pending_ceiling_ = 0;
@@ -1336,7 +1268,10 @@ private:
                     L"Yoga Battery Tray\n\n"
                     L"A lightweight native Windows tray utility for the "
                     L"supported Lenovo 83ED. Charge values are last-requested "
-                    L"values, not firmware readback.\n\n"
+                    L"values, not firmware readback. Each 40%, 60%, 80%, or "
+                    L"100% write requests UAC because QCOMBATTMGR is "
+                    L"admin-access-controlled. This unsigned portable build "
+                    L"cannot safely be trusted permanently.\n\n"
                     L"Diagnostic log:\n{}\n\n"
                     L"Independent project; not affiliated with Lenovo, "
                     L"Qualcomm, or Microsoft.",
@@ -1373,13 +1308,14 @@ private:
     HWND runtime_line_ = nullptr;
     HWND compatibility_line_ = nullptr;
     HWND last_request_line_ = nullptr;
+    HWND last_request_note_ = nullptr;
     HWND warning_line_ = nullptr;
-    HWND ceiling_edit_ = nullptr;
-    HWND hysteresis_edit_ = nullptr;
+    HWND preset40_button_ = nullptr;
+    HWND preset60_button_ = nullptr;
     HWND preset80_button_ = nullptr;
     HWND preset100_button_ = nullptr;
-    HWND apply_button_ = nullptr;
     HFONT font_ = nullptr;
+    HFONT large_font_ = nullptr;
     HANDLE writer_process_ = nullptr;
     int pending_ceiling_ = 0;
     int pending_hysteresis_ = 0;
@@ -1534,7 +1470,7 @@ int WINAPI wWinMain(
         MessageBoxW(
             nullptr,
             L"The tray application must run without elevation. "
-            L"Use the Apply button for a single elevated hardware request.",
+            L"Use a Set button for a single elevated hardware request.",
             L"Yoga Battery",
             MB_OK | MB_ICONWARNING);
         return 1;

@@ -23,14 +23,24 @@ connection with the software or its use, including asserted hardware, firmware,
 battery, or battery-charging effects. The [LICENSE](LICENSE) contains the
 controlling terms.
 
+## v0.1.4 preset-only UI
+
+Version 0.1.4 narrows the normal interface and command-line writer to exactly
+**40%, 60%, 80%, and 100%**, each with a fixed 5-point hysteresis. **Set 40%**,
+**Set 60%**, **Set 80%**, and **Set 100%** are the only write controls; there
+are no custom ceiling, hysteresis, or Apply fields. Every preset uses the same
+strict compatibility, hash, argument, elevation, and device-write checks.
+
+80/5 and 100/5 are the source utility's baseline. The requested 40/5 and 60/5
+presets still require physical firmware behavior validation. The popup
+prominently remembers the last successfully sent limit, explicitly labels it as
+having no firmware readback, and highlights the matching preset when known.
+
 ## v0.1.3 one-click presets
 
-Version 0.1.3 fixes confusing preset semantics. **Set 80%** and **Set 100%**
-are now one-click verified actions: each sets the ceiling and the 5-point
-hysteresis, then immediately enters the same validated Apply/UAC path. **Apply**
-remains available for custom values, including experimental combinations.
-Preset clicks still cannot write without passing all compatibility, hash, and
-elevation checks.
+Version 0.1.3 introduced one-click preset writes through the same validated
+UAC path. That behavior is retained in v0.1.4; the current preset set is the
+four values listed above.
 
 ## v0.1.2 Apply diagnostics
 
@@ -38,23 +48,20 @@ Version 0.1.2 fixes cases where **Apply** could appear to do nothing because a
 Shell/UAC cancellation, launch failure, missing process handle, or elevated
 writer failure was not surfaced. Apply now uses its popup as the Shell owner,
 allows normal Windows/UAC UI, reports every launch failure or cancellation, and
-records the child exit result. A custom-value write starts from **Apply**; the
-verified Set 80%/100% buttons also request one UAC prompt and write immediately.
+records the child exit result. Each visible Set button requests one UAC prompt
+and writes immediately.
 
 ## v0.1.1 compatibility fix
 
 Version 0.1.1 fixes an issue where the exact supported `qcpmicglink` service
-path could incorrectly disable presets and **Apply** when Windows stored
+path could incorrectly disable presets when Windows stored
 `ImagePath` as `REG_EXPAND_SZ`. Both `REG_SZ` and `REG_EXPAND_SZ` are now read
 as the raw stored string and compared exactly; other registry kinds are still
 rejected, and environment-variable expansion is not performed.
 
-**Set 80%** and **Set 100%** are verified one-click writes that immediately
-request one UAC prompt. **Apply** is the hardware-write action for custom values
-and also requests one UAC prompt. Presets are not silent writes: UAC remains
-required because the access-controlled Qualcomm device is writable only with
-administrator rights, matching the source PowerShell utility's `Open`/`Set`
-requirement.
+All four visible presets are one-click writes and immediately request UAC.
+They are not silent writes. `QCOMBATTMGR` is admin-access-controlled, matching
+the source PowerShell utility's `Open`/`Set` requirement.
 
 ## Compatibility and safety boundary
 
@@ -68,28 +75,44 @@ Charge control is enabled only when all of these checks pass:
 - the driver SHA-256 is exactly
   `7C7FAE2426BD1C55DC62223BE321456BF8B5AFF7DB175B9645A0E69CCD8F748B`.
 
-The checks happen before **Apply** is offered and again in the elevated writer.
+The checks happen before any preset is enabled and again in the elevated writer.
 There is no UI override. Telemetry remains available when compatibility fails.
 Windows Update changing the BIOS or driver must disable charge control until the
 new combination has been independently analyzed.
 
-The tray process runs unelevated. A preset Set action or custom Apply relaunches
-the same executable as
-`--apply --limit N --hysteresis N` with `runas`, causing one UAC prompt for that
-single request. The elevated process validates everything again, sends one
+The tray process runs unelevated. A Set action relaunches the same executable as
+`--apply --limit {40|60|80|100} --hysteresis 5` with `runas`, causing one UAC
+prompt for that single request. The elevated process validates everything
+again, sends one
 12-byte request to `\\.\Global\QCOMBATTMGR` using IOCTL `0x80092044`, and exits.
 It does not open a permanent elevated service or keep the tray app elevated.
 
 The request fields are an enable flag of `1`, the target ceiling, and the
-restart delta. The known combinations are 80% or 100% with a 5-point
-restart delta. Custom ceilings from 1 through 100 and hysteresis from 1 through
-20 are accepted when hysteresis is smaller than the ceiling, but combinations
-other than 80/5 and 100/5 are explicitly marked experimental.
+restart delta. The only public combinations are 40/5, 60/5, 80/5, and 100/5.
+The command-line parser, request builder, settings loader, and device writer
+reject every other ceiling or hysteresis. 40/5 and 60/5 show an explicit
+physical-validation warning; 80/5 and 100/5 are the source baseline.
 
 There is no firmware readback. Saved and displayed values are always labeled
 **last requested**. A successful return from `DeviceIoControl` does not prove
 where firmware will stop charging; observe the battery behavior. Setting a lower
 ceiling does not actively drain a battery that is already above it.
+
+## Why UAC remains for every write
+
+This portable build does not install a permanent privileged service, task, or
+"always trusted" elevation bypass. `QCOMBATTMGR` is admin-access-controlled, so
+the one narrowly scoped hardware write requires UAC. Elevating an unsigned
+executable from a user-writable portable folder once-and-forever would be
+unsafe: replacing that executable could later replace a low-risk writer with
+arbitrary privileged behavior.
+
+A future installer can provide a more durable design by installing a signed
+executable under admin-protected Program Files, accepting one UAC prompt during
+installation, and optionally using a strict privileged broker or scheduled task
+that accepts only allowlisted 40/60/80/100 commands. Code signing, broker/task
+ACLs, tamper-resistant installation, and a reviewed trust boundary are
+prerequisites. This portable release deliberately does not add that broker.
 
 ## Diagnostics
 
@@ -103,13 +126,13 @@ serials, credentials, full registry dumps, app/device inventory, or full driver
 contents.
 
 The log rotates once at 512 KiB to `YogaBatteryTray.log.old`; older data is
-replaced. If logging is unavailable, Apply and the Open log/About UI report
+replaced. If logging is unavailable, the Set action and Open log/About UI report
 the expected path and Windows error instead of silently discarding the failure.
 
-For a successful preset or custom Apply, the log should progress through:
+For a successful preset, the log should progress through:
 
-1. `ui.direct_preset` for Set 80%/100% when used, then `apply.clicked`, field
-   validation, and compatibility pass;
+1. `ui.direct_preset` for Set 40%/60%/80%/100%, then `apply.clicked`, validation,
+   and compatibility pass;
 2. `shell.execute.invoked`, `shell.child.started`, and the one elevated child;
 3. `elevated.confirmed`, `elevated.compatibility.passed`, and request
    validation;
@@ -172,7 +195,8 @@ ctest --test-dir build-x64 -C Release --output-on-failure
 
 The test executable links only the core module. It has no access to the Windows
 device writer implementation, cannot open the Qualcomm device, and cannot
-request a firmware change. Tests cover ranges, command parsing, ABI structure
+request a firmware change. Tests cover the four supported presets, command
+parsing, ABI structure
 sizes, request field sizes, unknown telemetry, signed power, and strict
 compatibility decisions through injected fakes.
 
@@ -197,13 +221,14 @@ machine type `83ED` with BIOS `NHCN62WW` and the exact driver path/hash above.
 | --- | --- |
 | Launch unsigned ARM64 portable build | SmartScreen policy warning may appear; app starts after policy permits it and runs without elevation. |
 | Live telemetry, AC connected/disconnected | State, percentage, signed W, Wh, and runtime refresh correctly; unavailable fields are not rendered as zero. |
-| Compatibility check on the exact machine | Apply is enabled only when all four metadata/hash gates match. |
-| Wrong model, BIOS, path, or hash | Apply remains disabled with a reason; status still works; no device handle is opened. |
+| Compatibility check on the exact machine | Set buttons are enabled only when all four metadata/hash gates match. |
+| Wrong model, BIOS, path, or hash | Set buttons remain disabled; status still works; no device handle is opened. |
+| Request 40/5 | Experimental warning; one UAC prompt; physically observe whether charging eventually stops near 40%. |
+| Request 60/5 | Experimental warning; one UAC prompt; physically observe whether charging eventually stops near 60%. |
 | Request 80/5 on a battery below 80% | One UAC prompt; driver request completes; charging eventually stops around 80%; no readback claim is shown. |
 | Request 100/5 at 80% with AC connected | One UAC prompt; charging resumes and rises above 80%; the display still says last requested. |
-| Apply 80/5 while already above 80% | No active discharge is expected; charging remains off until the firmware's restart threshold permits it. |
-| One custom combination, such as 90/5 | Experimental warning is shown; range is accepted; behavior is separately observed rather than assumed. |
-| Small/invalid/custom hysteresis cases | 1-20 is allowed only below the ceiling; 0, 21, equal/greater values, malformed text, and overflow send no request. |
+| Set 80/5 while already above 80% | No active discharge is expected; charging remains off until the firmware's restart threshold permits it. |
+| Unsupported 90 or custom hysteresis | UI and `--apply` reject it; no request reaches the device. |
 | UAC cancellation | No second prompt, no device request, and no last-request update. |
 | Compatibility changes between tray check and elevation | Elevated re-check fails before opening the device and sends no request. |
 | Suspend/resume and adapter/power events | Popup and tray status refresh after the event. |
