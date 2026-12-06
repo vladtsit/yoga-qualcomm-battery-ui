@@ -179,6 +179,22 @@ void test_validation_and_request() {
             && yoga::control_surface_for_y(410)
             == yoga::ControlSurface::window,
         "static text outside cards uses window background");
+    expect(
+        yoga::fixed_window_client_size(96).width == 480
+            && yoga::fixed_window_client_size(96).height == 414,
+        "100% DPI uses the designed fixed client size");
+    expect(
+        yoga::fixed_window_client_size(120).width == 600
+            && yoga::fixed_window_client_size(120).height == 518,
+        "125% DPI scales the fixed client size");
+    expect(
+        yoga::fixed_window_client_size(144).width == 720
+            && yoga::fixed_window_client_size(144).height == 621,
+        "150% DPI scales the fixed client size");
+    expect(
+        yoga::fixed_window_client_size(192).width == 960
+            && yoga::fixed_window_client_size(192).height == 828,
+        "200% DPI scales the fixed client size");
 
     expect(
         yoga::validate_supported_charge_values(40, 5).valid,

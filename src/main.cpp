@@ -26,6 +26,8 @@ constexpr UINT kRefreshIntervalMs = 5000;
 constexpr wchar_t kWindowClass[] = L"YogaBatteryControl.MainWindow";
 constexpr wchar_t kSingleInstanceMutex[] =
     L"Local\\YogaBatteryControl.SingleInstance";
+constexpr DWORD kMainWindowStyle =
+    WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 
 constexpr int kIdLimitSlider = 1001;
 constexpr int kIdSetLimit = 1002;
@@ -138,46 +140,34 @@ public:
         }
 
         const UINT dpi = GetDpiForSystem();
-        RECT client{
-            0,
-            0,
-            MulDiv(480, dpi, 96),
-            MulDiv(450, dpi, 96)};
-        AdjustWindowRectExForDpi(
-            &client,
-            WS_OVERLAPPEDWINDOW,
-            FALSE,
-            WS_EX_APPWINDOW,
-            dpi);
+        desired_outer_size_ = outer_size_for_dpi(dpi);
         POINT origin{};
         const HMONITOR monitor =
             MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO monitor_info{.cbSize = sizeof(monitor_info)};
         GetMonitorInfoW(monitor, &monitor_info);
-        const int outer_width = client.right - client.left;
-        const int outer_height = client.bottom - client.top;
         const int left = monitor_info.rcWork.left
             + std::max(
                 0L,
                 (monitor_info.rcWork.right
                     - monitor_info.rcWork.left
-                    - outer_width) / 2);
+                    - desired_outer_size_.cx) / 2);
         const int top = monitor_info.rcWork.top
             + std::max(
                 0L,
                 (monitor_info.rcWork.bottom
                     - monitor_info.rcWork.top
-                    - outer_height) / 2);
+                    - desired_outer_size_.cy) / 2);
 
         window_ = CreateWindowExW(
             WS_EX_APPWINDOW,
             kWindowClass,
             L"Yoga Battery Control",
-            WS_OVERLAPPEDWINDOW,
+            kMainWindowStyle,
             left,
             top,
-            outer_width,
-            outer_height,
+            desired_outer_size_.cx,
+            desired_outer_size_.cy,
             nullptr,
             nullptr,
             instance_,
@@ -304,15 +294,24 @@ private:
         case WM_DPICHANGED: {
             const auto* suggested =
                 reinterpret_cast<const RECT*>(lparam);
+            const UINT dpi = HIWORD(wparam);
+            desired_outer_size_ = outer_size_for_dpi(dpi);
             SetWindowPos(
                 window,
                 nullptr,
                 suggested->left,
                 suggested->top,
-                suggested->right - suggested->left,
-                suggested->bottom - suggested->top,
+                desired_outer_size_.cx,
+                desired_outer_size_.cy,
                 SWP_NOZORDER | SWP_NOACTIVATE);
             create_controls();
+            return 0;
+        }
+        case WM_GETMINMAXINFO: {
+            auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+            info->ptMinTrackSize.x = desired_outer_size_.cx;
+            info->ptMinTrackSize.y = desired_outer_size_.cy;
+            info->ptMaxTrackSize = info->ptMinTrackSize;
             return 0;
         }
         case WM_THEMECHANGED:
@@ -405,6 +404,20 @@ private:
 
     COLORREF card_color() const {
         return dark_mode_ ? RGB(42, 42, 42) : RGB(255, 255, 255);
+    }
+
+    static SIZE outer_size_for_dpi(const UINT dpi) {
+        const auto client = yoga::fixed_window_client_size(dpi);
+        RECT bounds{0, 0, client.width, client.height};
+        AdjustWindowRectExForDpi(
+            &bounds,
+            kMainWindowStyle,
+            FALSE,
+            WS_EX_APPWINDOW,
+            dpi);
+        return {
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top};
     }
 
     HBRUSH background_brush() {
@@ -999,6 +1012,7 @@ private:
     HFONT large_font_ = nullptr;
     HBRUSH background_brush_ = nullptr;
     HBRUSH card_brush_ = nullptr;
+    SIZE desired_outer_size_{};
     COLORREF brush_color_ = RGB(0, 0, 0);
     COLORREF card_brush_color_ = RGB(0, 0, 0);
     std::unordered_map<HWND, yoga::ControlSurface> control_surface_;

@@ -137,6 +137,15 @@ ControlSurface control_surface_for_y(const int top_dip) {
         : ControlSurface::window;
 }
 
+WindowClientSize fixed_window_client_size(const unsigned int dpi) {
+    const auto scale = [dpi](const unsigned int value) {
+        return static_cast<int>((value * dpi + 48) / 96);
+    };
+    return {
+        scale(kFixedWindowLogicalWidth),
+        scale(kFixedWindowLogicalHeight)};
+}
+
 ChargeRequest make_charge_request(const int ceiling, const int hysteresis) {
     if (!validate_supported_charge_values(ceiling, hysteresis).valid) {
         throw std::invalid_argument("Invalid charge request.");

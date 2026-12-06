@@ -32,6 +32,15 @@ The state logic itself was correct; this release fixes transparent Win32 static
 painting so `Pending`, `Setting`, and the remembered request appear as one clean
 line.
 
+## v0.2.3 fixed window size
+
+Version 0.2.3 uses a fixed non-resizable 480×414 logical client area, with a
+normal caption, system close, and minimize button but no maximize control or
+size border. `WM_GETMINMAXINFO` fixes the DPI-adjusted outer dimensions so
+border dragging and maximize/restore shortcuts cannot resize it. The same DPI
+helper is used at startup and after `WM_DPICHANGED`, preserving the designed
+content area at 100%, 125%, 150%, and 200%.
+
 ## v0.2.1 name and UI polish
 
 Version 0.2.1 renames the product, executable, package, log, and settings

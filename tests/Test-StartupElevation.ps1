@@ -34,6 +34,12 @@ if ($manifestText -match 'requestedExecutionLevel level="asInvoker"') {
 if ($mainText -match 'ShellExecuteExW|--apply|NIM_ADD|Shell_NotifyIconW') {
     throw 'The standalone application retained a tray or elevated-child writer path.'
 }
+if ($mainText -match 'WS_OVERLAPPEDWINDOW|WS_THICKFRAME|WS_MAXIMIZEBOX') {
+    throw 'The standalone application window must remain non-resizable and non-maximizable.'
+}
+if ($mainText -notmatch 'WM_GETMINMAXINFO') {
+    throw 'The fixed window must clamp minimum and maximum track sizes.'
+}
 if ($cmakeText -notmatch 'target_link_libraries\(yoga_core_tests PRIVATE yoga_core\)') {
     throw 'The test binary must link only the non-writing core library.'
 }

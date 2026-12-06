@@ -24,6 +24,8 @@ inline constexpr std::uint32_t kRegistryExpandStringType = 2;
 inline constexpr std::uint64_t kMaxDiagnosticLogBytes = 512 * 1024;
 inline constexpr std::array<int, 4> kSupportedChargeCeilings = {
     40, 60, 80, 100};
+inline constexpr unsigned int kFixedWindowLogicalWidth = 480;
+inline constexpr unsigned int kFixedWindowLogicalHeight = 414;
 
 struct SystemPowerStatusLayout {
     std::uint8_t ACLineStatus;
@@ -37,6 +39,11 @@ struct SystemPowerStatusLayout {
 enum class ControlSurface {
     window,
     card
+};
+
+struct WindowClientSize {
+    int width = 0;
+    int height = 0;
 };
 
 struct SystemBatteryStateLayout {
@@ -97,6 +104,7 @@ std::wstring charge_limit_status(
     bool writing,
     bool request_failed);
 ControlSurface control_surface_for_y(int top_dip);
+WindowClientSize fixed_window_client_size(unsigned int dpi);
 ChargeRequest make_charge_request(int ceiling, int hysteresis);
 
 enum class BatteryState {
