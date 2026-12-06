@@ -152,8 +152,7 @@ bool forward_child_diagnostic(
     return SendMessageTimeoutW(
         tray_window,
         WM_COPYDATA,
-        reinterpret_cast<WPARAM>(static_cast<DWORD_PTR>(
-            GetCurrentProcessId())),
+        static_cast<WPARAM>(GetCurrentProcessId()),
         reinterpret_cast<LPARAM>(&data),
         SMTO_ABORTIFHUNG | SMTO_BLOCK,
         1500,
