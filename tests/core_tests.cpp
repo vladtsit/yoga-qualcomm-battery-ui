@@ -167,6 +167,18 @@ void test_validation_and_request() {
             80, 80, false, true)
             == L"Last successful request unchanged",
         "failed write reports unchanged remembered state");
+    expect(
+        yoga::control_surface_for_y(46)
+            == yoga::ControlSurface::card
+            && yoga::control_surface_for_y(220)
+            == yoga::ControlSurface::card,
+        "static text in both cards uses card background");
+    expect(
+        yoga::control_surface_for_y(12)
+            == yoga::ControlSurface::window
+            && yoga::control_surface_for_y(410)
+            == yoga::ControlSurface::window,
+        "static text outside cards uses window background");
 
     expect(
         yoga::validate_supported_charge_values(40, 5).valid,

@@ -23,6 +23,15 @@ connection with the software or its use, including asserted hardware, firmware,
 battery, or battery-charging effects. The [LICENSE](LICENSE) contains the
 controlling terms.
 
+## v0.2.2 static repaint fix
+
+Version 0.2.2 fixes overlapping or ghosted static text while moving the charge
+slider. Static controls now paint with opaque backgrounds matching their
+window or card region, and changed text is erased and repainted immediately.
+The state logic itself was correct; this release fixes transparent Win32 static
+painting so `Pending`, `Setting`, and the remembered request appear as one clean
+line.
+
 ## v0.2.1 name and UI polish
 
 Version 0.2.1 renames the product, executable, package, log, and settings

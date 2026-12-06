@@ -130,6 +130,13 @@ std::wstring charge_limit_status(
         L"Last successful request: {}%", *remembered);
 }
 
+ControlSurface control_surface_for_y(const int top_dip) {
+    return ((top_dip >= 38 && top_dip <= 136)
+            || (top_dip >= 150 && top_dip <= 386))
+        ? ControlSurface::card
+        : ControlSurface::window;
+}
+
 ChargeRequest make_charge_request(const int ceiling, const int hysteresis) {
     if (!validate_supported_charge_values(ceiling, hysteresis).valid) {
         throw std::invalid_argument("Invalid charge request.");

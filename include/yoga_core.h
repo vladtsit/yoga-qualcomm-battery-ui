@@ -34,6 +34,11 @@ struct SystemPowerStatusLayout {
     std::uint32_t BatteryFullLifeTime;
 };
 
+enum class ControlSurface {
+    window,
+    card
+};
+
 struct SystemBatteryStateLayout {
     std::uint8_t AcOnLine;
     std::uint8_t BatteryPresent;
@@ -91,6 +96,7 @@ std::wstring charge_limit_status(
     int pending,
     bool writing,
     bool request_failed);
+ControlSurface control_surface_for_y(int top_dip);
 ChargeRequest make_charge_request(int ceiling, int hysteresis);
 
 enum class BatteryState {

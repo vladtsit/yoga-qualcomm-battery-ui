@@ -10,6 +10,7 @@
 #include <cmath>
 #include <exception>
 #include <format>
+#include <unordered_map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,7 +34,20 @@ constexpr int kIdOpenLog = 1004;
 constexpr int kIdAbout = 1005;
 
 void set_control_text(HWND control, const std::wstring_view text) {
-    SetWindowTextW(control, std::wstring(text).c_str());
+    if (control == nullptr) {
+        return;
+    }
+    std::wstring desired(text);
+    const int current_length = GetWindowTextLengthW(control);
+    std::wstring current(static_cast<std::size_t>(current_length) + 1, L'\0');
+    GetWindowTextW(control, current.data(), current_length + 1);
+    current.resize(static_cast<std::size_t>(current_length));
+    if (current == desired) {
+        return;
+    }
+    SetWindowTextW(control, desired.c_str());
+    InvalidateRect(control, nullptr, TRUE);
+    UpdateWindow(control);
 }
 
 bool system_uses_dark_mode() {
@@ -101,6 +115,9 @@ public:
         }
         if (background_brush_ != nullptr) {
             DeleteObject(background_brush_);
+        }
+        if (card_brush_ != nullptr) {
+            DeleteObject(card_brush_);
         }
     }
 
@@ -315,8 +332,7 @@ private:
             auto scale = [dpi](int value) {
                 return MulDiv(value, dpi, 96);
             };
-            HBRUSH card = CreateSolidBrush(
-                dark_mode_ ? RGB(42, 42, 42) : RGB(255, 255, 255));
+            HBRUSH card = card_brush();
             HPEN border = CreatePen(
                 PS_SOLID,
                 1,
@@ -341,17 +357,26 @@ private:
                 scale(14));
             SelectObject(dc, previous_brush);
             SelectObject(dc, previous_pen);
-            DeleteObject(card);
             DeleteObject(border);
             EndPaint(window, &paint);
             return 0;
         }
-        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORSTATIC: {
+            const HWND control =
+                reinterpret_cast<HWND>(lparam);
+            const auto surface = control_surface_.find(control);
+            const bool in_card = surface != control_surface_.end()
+                && surface->second == yoga::ControlSurface::card;
+            const COLORREF background =
+                in_card ? card_color() : background_color();
             SetTextColor(
                 reinterpret_cast<HDC>(wparam),
                 dark_mode_ ? RGB(235, 235, 235) : RGB(30, 30, 30));
-            SetBkMode(reinterpret_cast<HDC>(wparam), TRANSPARENT);
-            return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
+            SetBkMode(reinterpret_cast<HDC>(wparam), OPAQUE);
+            SetBkColor(reinterpret_cast<HDC>(wparam), background);
+            return reinterpret_cast<LRESULT>(
+                in_card ? card_brush() : background_brush());
+        }
         case WM_CTLCOLORDLG:
             SetBkColor(
                 reinterpret_cast<HDC>(wparam), background_color());
@@ -378,6 +403,10 @@ private:
         return dark_mode_ ? RGB(32, 32, 32) : RGB(248, 248, 248);
     }
 
+    COLORREF card_color() const {
+        return dark_mode_ ? RGB(42, 42, 42) : RGB(255, 255, 255);
+    }
+
     HBRUSH background_brush() {
         if (background_brush_ == nullptr
             || background_color() != brush_color_) {
@@ -388,6 +417,18 @@ private:
             background_brush_ = CreateSolidBrush(brush_color_);
         }
         return background_brush_;
+    }
+
+    HBRUSH card_brush() {
+        if (card_brush_ == nullptr
+            || card_color() != card_brush_color_) {
+            if (card_brush_ != nullptr) {
+                DeleteObject(card_brush_);
+            }
+            card_brush_color_ = card_color();
+            card_brush_ = CreateSolidBrush(card_brush_color_);
+        }
+        return card_brush_;
     }
 
     void create_controls() {
@@ -402,6 +443,7 @@ private:
             DeleteObject(large_font_);
             large_font_ = nullptr;
         }
+        control_surface_.clear();
 
         const UINT dpi = GetDpiForWindow(window_);
         auto scale = [dpi](int value) {
@@ -442,6 +484,8 @@ private:
                 reinterpret_cast<WPARAM>(
                     font != nullptr ? font : font_),
                 TRUE);
+            control_surface_[control] =
+                yoga::control_surface_for_y(y);
             return control;
         };
         auto make_button = [&](
@@ -529,6 +573,7 @@ private:
                 nullptr);
             SendMessageW(
                 label, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+            control_surface_[label] = yoga::ControlSurface::card;
         };
         make_slider_label(14, L"40%");
         make_slider_label(142, L"60%");
@@ -566,6 +611,15 @@ private:
             DeleteObject(background_brush_);
             background_brush_ = nullptr;
         }
+        if (card_brush_ != nullptr) {
+            DeleteObject(card_brush_);
+            card_brush_ = nullptr;
+        }
+        RedrawWindow(
+            window_,
+            nullptr,
+            nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         InvalidateRect(window_, nullptr, TRUE);
     }
 
@@ -944,7 +998,10 @@ private:
     HFONT font_ = nullptr;
     HFONT large_font_ = nullptr;
     HBRUSH background_brush_ = nullptr;
+    HBRUSH card_brush_ = nullptr;
     COLORREF brush_color_ = RGB(0, 0, 0);
+    COLORREF card_brush_color_ = RGB(0, 0, 0);
+    std::unordered_map<HWND, yoga::ControlSurface> control_surface_;
     bool dark_mode_ = system_uses_dark_mode();
     bool log_failure_reported_ = false;
     bool writing_ = false;
