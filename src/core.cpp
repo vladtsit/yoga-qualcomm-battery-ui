@@ -49,6 +49,12 @@ bool is_accepted_registry_string_kind(const std::uint32_t kind) {
         || kind == kRegistryExpandStringType;
 }
 
+bool should_rotate_diagnostic_log(
+    const std::uint64_t current_bytes,
+    const std::uint64_t maximum_bytes) {
+    return maximum_bytes != 0 && current_bytes >= maximum_bytes;
+}
+
 std::optional<int> parse_positive_decimal(std::wstring_view text) {
     if (text.empty()) {
         return std::nullopt;

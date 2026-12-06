@@ -6,10 +6,12 @@
 #include <securitybaseapi.h>
 
 #include <array>
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "advapi32.lib")
@@ -240,6 +242,10 @@ Telemetry WindowsTelemetryProvider::read() {
     });
 }
 
+WindowsDeviceWriter::WindowsDeviceWriter(StageCallback callback)
+    : stage_callback_(std::move(callback)) {
+}
+
 void WindowsDeviceWriter::write_charge_request(
     const ChargeRequest& request) {
     if (request.enabled != 1
@@ -257,9 +263,18 @@ void WindowsDeviceWriter::write_charge_request(
         FILE_ATTRIBUTE_NORMAL,
         nullptr));
     if (device.get() == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        if (stage_callback_) {
+            stage_callback_(
+                L"driver.open.failed",
+                std::format(L"Win32={}", error));
+        }
         throw std::runtime_error(
             "Unable to open the Qualcomm battery manager (Win32 "
-            + std::to_string(GetLastError()) + ").");
+            + std::to_string(error) + ").");
+    }
+    if (stage_callback_) {
+        stage_callback_(L"driver.open.success", L"no command sent");
     }
 
     DWORD bytes_returned = 0;
@@ -272,9 +287,23 @@ void WindowsDeviceWriter::write_charge_request(
             0,
             &bytes_returned,
             nullptr)) {
+        const DWORD error = GetLastError();
+        if (stage_callback_) {
+            stage_callback_(
+                L"driver.write.failed",
+                std::format(L"Win32={}", error));
+        }
         throw std::runtime_error(
             "The charge-limit request failed (Win32 "
-            + std::to_string(GetLastError()) + ").");
+            + std::to_string(error) + ").");
+    }
+    if (stage_callback_) {
+        stage_callback_(
+            L"driver.write.success",
+            std::format(
+                L"ceiling={} hysteresis={}",
+                request.target_ceiling,
+                request.restart_delta));
     }
 }
 
@@ -304,6 +333,159 @@ bool is_process_elevated() {
         && elevation.TokenIsElevated != 0;
     CloseHandle(token_handle);
     return result;
+}
+
+WindowsDiagnosticLog::WindowsDiagnosticLog() {
+    std::array<wchar_t, 32768> root_buffer{};
+    const DWORD length = GetEnvironmentVariableW(
+        L"LOCALAPPDATA",
+        root_buffer.data(),
+        static_cast<DWORD>(root_buffer.size()));
+    if (length == 0
+        || length >= root_buffer.size()) {
+        path_ = L"%LOCALAPPDATA%\\YogaBatteryTray\\YogaBatteryTray.log";
+        last_error_ = GetLastError();
+        return;
+    }
+
+    directory_ = std::wstring(root_buffer.data(), length)
+        + L"\\YogaBatteryTray";
+    path_ = directory_ + L"\\YogaBatteryTray.log";
+    old_path_ = path_ + L".old";
+}
+
+bool WindowsDiagnosticLog::ensure_directory() {
+    if (directory_.empty()) {
+        if (last_error_ == 0) {
+            last_error_ = ERROR_DIRECTORY;
+        }
+        return false;
+    }
+    if (CreateDirectoryW(directory_.c_str(), nullptr)
+        || GetLastError() == ERROR_ALREADY_EXISTS) {
+        last_error_ = 0;
+        return true;
+    }
+    last_error_ = GetLastError();
+    return false;
+}
+
+bool WindowsDiagnosticLog::rotate_if_needed() {
+    WIN32_FILE_ATTRIBUTE_DATA attributes{};
+    if (!GetFileAttributesExW(
+            path_.c_str(), GetFileExInfoStandard, &attributes)) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            return true;
+        }
+        last_error_ = error;
+        return false;
+    }
+
+    ULARGE_INTEGER size{
+        .LowPart = attributes.nFileSizeLow,
+        .HighPart = attributes.nFileSizeHigh,
+    };
+    if (!should_rotate_diagnostic_log(
+            size.QuadPart, kMaxDiagnosticLogBytes)) {
+        return true;
+    }
+    if (!MoveFileExW(
+            path_.c_str(),
+            old_path_.c_str(),
+            MOVEFILE_REPLACE_EXISTING)) {
+        last_error_ = GetLastError();
+        return false;
+    }
+    return true;
+}
+
+bool WindowsDiagnosticLog::write(
+    const std::wstring_view stage,
+    const std::wstring_view detail) {
+    if (!ensure_directory() || !rotate_if_needed()) {
+        return false;
+    }
+
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    auto safe_stage = std::wstring(stage);
+    auto safe_detail = std::wstring(detail);
+    for (std::wstring* field : {&safe_stage, &safe_detail}) {
+        std::replace(field->begin(), field->end(), L'\r', L' ');
+        std::replace(field->begin(), field->end(), L'\n', L' ');
+    }
+    const auto line = std::format(
+        L"{:04d}-{:02d}-{:02d}T{:02d}:{:02d}:{:02d}.{:03d} [{}] {}\r\n",
+        static_cast<int>(time.wYear),
+        static_cast<int>(time.wMonth),
+        static_cast<int>(time.wDay),
+        static_cast<int>(time.wHour),
+        static_cast<int>(time.wMinute),
+        static_cast<int>(time.wSecond),
+        static_cast<int>(time.wMilliseconds),
+        safe_stage,
+        safe_detail);
+    const int byte_count = WideCharToMultiByte(
+        CP_UTF8,
+        WC_ERR_INVALID_CHARS,
+        line.c_str(),
+        static_cast<int>(line.size()),
+        nullptr,
+        0,
+        nullptr,
+        nullptr);
+    if (byte_count <= 0) {
+        last_error_ = GetLastError();
+        return false;
+    }
+    std::vector<char> bytes(static_cast<std::size_t>(byte_count));
+    if (WideCharToMultiByte(
+            CP_UTF8,
+            WC_ERR_INVALID_CHARS,
+            line.c_str(),
+            static_cast<int>(line.size()),
+            bytes.data(),
+            static_cast<int>(bytes.size()),
+            nullptr,
+            nullptr) != static_cast<int>(bytes.size())) {
+        last_error_ = GetLastError();
+        return false;
+    }
+
+    ScopedHandle file(CreateFileW(
+        path_.c_str(),
+        FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr));
+    if (file.get() == INVALID_HANDLE_VALUE) {
+        last_error_ = GetLastError();
+        return false;
+    }
+    DWORD written = 0;
+    const bool write_succeeded = WriteFile(
+            file.get(),
+            bytes.data(),
+            static_cast<DWORD>(bytes.size()),
+            &written,
+            nullptr);
+    if (!write_succeeded || written != bytes.size()) {
+        last_error_ = write_succeeded ? ERROR_WRITE_FAULT : GetLastError();
+        return false;
+    }
+    last_error_ = 0;
+    return true;
+}
+
+std::wstring WindowsDiagnosticLog::path() const {
+    return path_;
+}
+
+unsigned long WindowsDiagnosticLog::last_error() const {
+    return last_error_;
 }
 
 UserSettings UserSettingsStore::load() {

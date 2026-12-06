@@ -23,6 +23,16 @@ connection with the software or its use, including asserted hardware, firmware,
 battery, or battery-charging effects. The [LICENSE](LICENSE) contains the
 controlling terms.
 
+## v0.1.2 Apply diagnostics
+
+Version 0.1.2 fixes cases where **Apply** could appear to do nothing because a
+Shell/UAC cancellation, launch failure, missing process handle, or elevated
+writer failure was not surfaced. Apply now uses its popup as the Shell owner,
+allows normal Windows/UAC UI, reports every launch failure or cancellation, and
+records the child exit result. Preset buttons still select values only; one UAC
+prompt is requested only when Apply starts the access-controlled hardware
+write.
+
 ## v0.1.1 compatibility fix
 
 Version 0.1.1 fixes an issue where the exact supported `qcpmicglink` service
@@ -69,6 +79,33 @@ There is no firmware readback. Saved and displayed values are always labeled
 **last requested**. A successful return from `DeviceIoControl` does not prove
 where firmware will stop charging; observe the battery behavior. Setting a lower
 ceiling does not actively drain a battery that is already above it.
+
+## Diagnostics
+
+The tray writes privacy-safe diagnostics to
+`%LOCALAPPDATA%\YogaBatteryTray\YogaBatteryTray.log`, which remains writable
+even when the portable executable folder is read-only. The log is shown in
+**About** and can be opened from the right-click tray menu. It records only
+timestamps, process mode/elevation state, charge values, compatibility stages
+and reasons, fixed launch/write errors, and exit codes. It does not record
+serials, credentials, full registry dumps, app/device inventory, or full driver
+contents.
+
+The log rotates once at 512 KiB to `YogaBatteryTray.log.old`; older data is
+replaced. If logging is unavailable, Apply and the Open log/About UI report
+the expected path and Windows error instead of silently discarding the failure.
+
+For a successful Apply, the log should progress through:
+
+1. `apply.clicked`, field validation, and compatibility pass;
+2. `shell.execute.invoked`, `shell.child.started`, and the one elevated child;
+3. `elevated.confirmed`, `elevated.compatibility.passed`, and request
+   validation;
+4. `driver.open.success` and `driver.write.success`;
+5. `shell.child.exited` with `exit_code=0` and `last_request.saved`.
+
+An UAC cancellation is logged as `shell.uac.cancelled`, while launch and writer
+failures include their fixed stage name and Win32 error.
 
 ## Status
 

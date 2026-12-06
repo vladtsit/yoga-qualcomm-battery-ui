@@ -80,6 +80,18 @@ void test_validation_and_request() {
     expect(
         !yoga::is_accepted_registry_string_kind(7),
         "REG_MULTI_SZ is rejected");
+    expect(
+        !yoga::should_rotate_diagnostic_log(511, 512),
+        "diagnostic log stays active below its bound");
+    expect(
+        yoga::should_rotate_diagnostic_log(512, 512),
+        "diagnostic log rotates at its bound");
+    expect(
+        yoga::should_rotate_diagnostic_log(513, 512),
+        "diagnostic log rotates above its bound");
+    expect(
+        !yoga::should_rotate_diagnostic_log(4096, 0),
+        "zero maximum cannot rotate a diagnostic log");
 
     expect(
         yoga::validate_charge_values(80, 5).valid,
