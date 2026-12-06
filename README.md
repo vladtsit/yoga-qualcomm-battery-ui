@@ -23,6 +23,17 @@ connection with the software or its use, including asserted hardware, firmware,
 battery, or battery-charging effects. The [LICENSE](LICENSE) contains the
 controlling terms.
 
+## v0.2.5 compact state layout
+
+Version 0.2.5 removes the duplicated remembered-request line. The large value
+shows the saved limit, while one state line below it shows either
+`Pending: N% — press Set limit`, `Setting N%…`,
+`Last successful request • no firmware readback`, or
+`No limit request recorded`. Compatibility is folded into the concise metrics
+line only when unsupported; there is no reserved hidden row. Card geometry and
+control coordinates now share the same constants used by painting and DPI
+surface classification.
+
 ## v0.2.4 final UI polish
 
 Version 0.2.4 uses a crisp multi-resolution Windows ICO with 16 through 256

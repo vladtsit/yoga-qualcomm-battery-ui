@@ -160,7 +160,7 @@ void test_validation_and_request() {
     expect(
         yoga::charge_limit_status(
             80, 80, false, false)
-            == L"Last successful request: 80%",
+            == L"Last successful request • no firmware readback",
         "successful save shows remembered limit without Pending");
     expect(
         yoga::charge_limit_status(
@@ -168,15 +168,20 @@ void test_validation_and_request() {
             == L"Last successful request unchanged",
         "failed write reports unchanged remembered state");
     expect(
-        yoga::control_surface_for_y(46)
+        yoga::charge_limit_status(
+            std::nullopt, 60, false, true)
+            == L"No limit request recorded",
+        "failed first write does not invent a remembered request");
+    expect(
+        yoga::control_surface_for_y(yoga::kTelemetryValueY)
             == yoga::ControlSurface::card
-            && yoga::control_surface_for_y(220)
+            && yoga::control_surface_for_y(yoga::kChargeStateY)
             == yoga::ControlSurface::card,
         "static text in both cards uses card background");
     expect(
         yoga::control_surface_for_y(12)
             == yoga::ControlSurface::window
-            && yoga::control_surface_for_y(410)
+            &&             yoga::control_surface_for_y(410)
             == yoga::ControlSurface::window,
         "static text outside cards uses window background");
     expect(

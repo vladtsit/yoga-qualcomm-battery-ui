@@ -127,12 +127,14 @@ std::wstring charge_limit_status(
             L"Pending: {}% — press Set limit", pending);
     }
     return std::format(
-        L"Last successful request: {}%", *remembered);
+        L"Last successful request • no firmware readback");
 }
 
 ControlSurface control_surface_for_y(const int top_dip) {
-    return ((top_dip >= 38 && top_dip <= 136)
-            || (top_dip >= 150 && top_dip <= 386))
+    return ((top_dip >= kTelemetryCardTop
+                && top_dip <= kTelemetryCardBottom)
+            || (top_dip >= kChargeCardTop
+                && top_dip <= kChargeCardBottom))
         ? ControlSurface::card
         : ControlSurface::window;
 }

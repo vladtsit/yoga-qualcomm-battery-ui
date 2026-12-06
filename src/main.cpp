@@ -355,17 +355,17 @@ private:
             RoundRect(
                 dc,
                 scale(12),
-                scale(38),
+                scale(yoga::kTelemetryCardTop),
                 scale(468),
-                scale(136),
+                scale(yoga::kTelemetryCardBottom),
                 scale(14),
                 scale(14));
             RoundRect(
                 dc,
                 scale(12),
-                scale(150),
+                scale(yoga::kChargeCardTop),
                 scale(468),
-                scale(386),
+                scale(yoga::kChargeCardBottom),
                 scale(14),
                 scale(14));
             SelectObject(dc, previous_brush);
@@ -541,24 +541,30 @@ private:
 
         telemetry_line_ =
             make_static(
-                46,
+                yoga::kTelemetryValueY,
                 38,
                 L"Reading battery status...",
                 false,
                 large_font_);
         metrics_line_ =
-            make_static(86, 24, L"AC: Unavailable");
-        compatibility_line_ =
-            make_static(116, 24, L"Checking support...");
-        make_static(156, 22, L"Charge limit");
+            make_static(
+                yoga::kTelemetryMetricsY,
+                24,
+                L"AC: Unavailable");
+        make_static(
+            yoga::kChargeHeadingY, 22, L"Charge limit");
         limit_line_ =
-            make_static(178, 40, L"Not requested", false, large_font_);
+            make_static(
+                yoga::kChargeValueY,
+                40,
+                L"—",
+                false,
+                large_font_);
         pending_line_ =
-            make_static(220, 22, L"No limit request recorded");
-        limit_note_ = make_static(
-            244,
-            22,
-            L"Last successful request — no firmware readback.");
+            make_static(
+                yoga::kChargeStateY,
+                22,
+                L"No limit request recorded");
         limit_slider_ = CreateWindowExW(
             0,
             TRACKBAR_CLASSW,
@@ -566,7 +572,7 @@ private:
             WS_CHILD | WS_VISIBLE | WS_TABSTOP
                 | TBS_AUTOTICKS | TBS_TOOLTIPS,
             scale(24),
-            scale(276),
+            scale(yoga::kSliderY),
             scale(432),
             scale(34),
             window_,
@@ -587,7 +593,7 @@ private:
                 text,
                 WS_CHILD | WS_VISIBLE | SS_CENTER,
                 scale(x),
-                scale(312),
+                scale(yoga::kSliderLabelsY),
                 scale(40),
                 scale(20),
                 window_,
@@ -603,9 +609,19 @@ private:
         make_slider_label(270, L"80%");
         make_slider_label(398, L"100%");
         set_limit_button_ =
-            make_button(24, 344, 340, kIdSetLimit, L"&Set limit");
+            make_button(
+                24,
+                yoga::kActionsY,
+                340,
+                kIdSetLimit,
+                L"&Set limit");
         more_button_ =
-            make_button(374, 344, 66, kIdMore, L"&More");
+            make_button(
+                374,
+                yoga::kActionsY,
+                66,
+                kIdMore,
+                L"&More");
 
         set_slider_to_pending();
         apply_theme();
@@ -679,24 +695,15 @@ private:
             metrics +=
                 L"  •  " + runtime_text(telemetry_.runtime_seconds);
         }
-        set_control_text(metrics_line_, metrics);
-        if (compatibility_.compatible) {
-            if (IsWindowVisible(compatibility_line_)) {
-                ShowWindow(compatibility_line_, SW_HIDE);
-            }
-        } else {
-            if (!IsWindowVisible(compatibility_line_)) {
-                ShowWindow(compatibility_line_, SW_SHOW);
-            }
-            set_control_text(
-                compatibility_line_,
-                L"Not supported — see About for details");
+        if (!compatibility_.compatible) {
+            metrics += L"  •  Not supported";
         }
+        set_control_text(metrics_line_, metrics);
         set_control_text(
             limit_line_,
             settings_.last_ceiling
                 ? std::format(L"{}%", *settings_.last_ceiling)
-                : L"Not requested");
+                : L"—");
 
         const bool enabled = compatibility_.compatible && !writing_;
         set_control_enabled(limit_slider_, enabled);
@@ -1004,9 +1011,7 @@ private:
     HWND window_ = nullptr;
     HWND telemetry_line_ = nullptr;
     HWND metrics_line_ = nullptr;
-    HWND compatibility_line_ = nullptr;
     HWND limit_line_ = nullptr;
-    HWND limit_note_ = nullptr;
     HWND pending_line_ = nullptr;
     HWND limit_slider_ = nullptr;
     HWND set_limit_button_ = nullptr;

@@ -26,6 +26,18 @@ inline constexpr std::array<int, 4> kSupportedChargeCeilings = {
     40, 60, 80, 100};
 inline constexpr unsigned int kFixedWindowLogicalWidth = 480;
 inline constexpr unsigned int kFixedWindowLogicalHeight = 414;
+inline constexpr int kTelemetryCardTop = 18;
+inline constexpr int kTelemetryCardBottom = 112;
+inline constexpr int kChargeCardTop = 126;
+inline constexpr int kChargeCardBottom = 386;
+inline constexpr int kTelemetryValueY = 36;
+inline constexpr int kTelemetryMetricsY = 80;
+inline constexpr int kChargeHeadingY = 142;
+inline constexpr int kChargeValueY = 164;
+inline constexpr int kChargeStateY = 206;
+inline constexpr int kSliderY = 242;
+inline constexpr int kSliderLabelsY = 278;
+inline constexpr int kActionsY = 320;
 
 struct SystemPowerStatusLayout {
     std::uint8_t ACLineStatus;
