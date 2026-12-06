@@ -23,6 +23,19 @@ connection with the software or its use, including asserted hardware, firmware,
 battery, or battery-charging effects. The [LICENSE](LICENSE) contains the
 controlling terms.
 
+## v0.2.4 final UI polish
+
+Version 0.2.4 uses a crisp multi-resolution Windows ICO with 16 through 256
+pixel images and removes avoidable workflow noise. A successful Set limit
+updates inline (`Setting N%…` to the remembered limit) without a success modal.
+The 40/60 physical-validation note remains in About and the manual matrix; it
+is not repeated as a confirmation dialog. Refresh, Open log, and About are
+available from the compact **More** menu.
+
+Routine telemetry updates now invalidate only controls whose text changed and
+do not erase/repaint the whole window or every child. Card/window theme
+backgrounds remain opaque to preserve the v0.2.2 ghost-text fix.
+
 ## v0.2.2 static repaint fix
 
 Version 0.2.2 fixes overlapping or ghosted static text while moving the charge
@@ -227,6 +240,9 @@ Lenovo 83ED with BIOS `NHCN62WW` and the exact driver path/hash above.
 | Wrong model, BIOS, path, or hash | Set limit remains disabled; telemetry remains available; no device open/write. |
 | Telemetry/AC events | Percentage, state, power, energy, and runtime refresh; unknown values are not zero. |
 | 100/125/150/200% DPI in light/dark mode | Window and slider labels remain readable without clipping. |
+| Repeated 5-second refresh | No visible blink, background flash, or reappearing old text; only changed metrics repaint. |
+| Slider move and Set limit success | Pending line changes once, Setting appears during the direct request, and Last successful appears without a modal. |
+| 40/5 and 60/5 interaction | No extra confirmation dialog; physical behavior still must be observed before relying on these presets. |
 | Loss or rejection of elevation | Startup is blocked; no unelevated fallback or device request occurs. |
 | Open log and rotation | Per-user log opens; current and one `.old` file remain bounded at 512 KiB. |
 | UAC policy and device behavior | UAC occurs only at startup; unsupported values and raw device calls remain unavailable. |

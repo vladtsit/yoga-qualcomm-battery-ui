@@ -100,6 +100,7 @@ if(YOGA_BUILD_TESTS)
             -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/Test-StartupElevation.ps1"
             -Repository "${CMAKE_CURRENT_SOURCE_DIR}"
             -Manifest "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryControl.manifest"
+            -Icon "${YOGA_ICON_PATH}"
     )
 endif()
 

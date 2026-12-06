@@ -31,9 +31,10 @@ constexpr DWORD kMainWindowStyle =
 
 constexpr int kIdLimitSlider = 1001;
 constexpr int kIdSetLimit = 1002;
-constexpr int kIdRefresh = 1003;
-constexpr int kIdOpenLog = 1004;
-constexpr int kIdAbout = 1005;
+constexpr int kIdMore = 1003;
+constexpr int kMenuRefresh = 2001;
+constexpr int kMenuOpenLog = 2002;
+constexpr int kMenuAbout = 2003;
 
 void set_control_text(HWND control, const std::wstring_view text) {
     if (control == nullptr) {
@@ -50,6 +51,16 @@ void set_control_text(HWND control, const std::wstring_view text) {
     SetWindowTextW(control, desired.c_str());
     InvalidateRect(control, nullptr, TRUE);
     UpdateWindow(control);
+}
+
+void set_control_enabled(HWND control, const bool enabled) {
+    if (control == nullptr) {
+        return;
+    }
+    const bool currently_enabled = IsWindowEnabled(control) != FALSE;
+    if (currently_enabled != enabled) {
+        EnableWindow(control, enabled);
+    }
 }
 
 bool system_uses_dark_mode() {
@@ -264,14 +275,17 @@ private:
             switch (LOWORD(wparam)) {
             case kIdSetLimit:
                 return handle_set_limit();
-            case kIdRefresh:
+            case kMenuRefresh:
                 refresh();
                 return 0;
-            case kIdOpenLog:
+            case kMenuOpenLog:
                 open_log();
                 return 0;
-            case kIdAbout:
+            case kMenuAbout:
                 show_about();
+                return 0;
+            case kIdMore:
+                show_more_menu();
                 return 0;
             default:
                 break;
@@ -525,10 +539,6 @@ private:
             return control;
         };
 
-        admin_line_ = make_static(
-            12,
-            24,
-            L"Yoga Battery Control • Administrator");
         telemetry_line_ =
             make_static(
                 46,
@@ -593,13 +603,9 @@ private:
         make_slider_label(270, L"80%");
         make_slider_label(398, L"100%");
         set_limit_button_ =
-            make_button(24, 344, 150, kIdSetLimit, L"Set limit");
-        refresh_button_ =
-            make_button(184, 344, 82, kIdRefresh, L"Refresh");
-        open_log_button_ =
-            make_button(276, 344, 88, kIdOpenLog, L"Open log");
-        about_button_ =
-            make_button(374, 344, 66, kIdAbout, L"About");
+            make_button(24, 344, 340, kIdSetLimit, L"&Set limit");
+        more_button_ =
+            make_button(374, 344, 66, kIdMore, L"&More");
 
         set_slider_to_pending();
         apply_theme();
@@ -615,9 +621,7 @@ private:
         for (HWND control : {
                  limit_slider_,
                  set_limit_button_,
-                 refresh_button_,
-                 open_log_button_,
-                 about_button_}) {
+                 more_button_}) {
             SetWindowTheme(control, theme, nullptr);
         }
         if (background_brush_ != nullptr) {
@@ -628,12 +632,7 @@ private:
             DeleteObject(card_brush_);
             card_brush_ = nullptr;
         }
-        RedrawWindow(
-            window_,
-            nullptr,
-            nullptr,
-            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-        InvalidateRect(window_, nullptr, TRUE);
+        InvalidateRect(window_, nullptr, FALSE);
     }
 
     void refresh_compatibility() {
@@ -681,11 +680,18 @@ private:
                 L"  •  " + runtime_text(telemetry_.runtime_seconds);
         }
         set_control_text(metrics_line_, metrics);
-        set_control_text(
-            compatibility_line_,
-            compatibility_.compatible
-                ? L"Ready"
-                : L"Not supported");
+        if (compatibility_.compatible) {
+            if (IsWindowVisible(compatibility_line_)) {
+                ShowWindow(compatibility_line_, SW_HIDE);
+            }
+        } else {
+            if (!IsWindowVisible(compatibility_line_)) {
+                ShowWindow(compatibility_line_, SW_SHOW);
+            }
+            set_control_text(
+                compatibility_line_,
+                L"Not supported — see About for details");
+        }
         set_control_text(
             limit_line_,
             settings_.last_ceiling
@@ -693,10 +699,9 @@ private:
                 : L"Not requested");
 
         const bool enabled = compatibility_.compatible && !writing_;
-        EnableWindow(limit_slider_, enabled);
-        EnableWindow(set_limit_button_, enabled);
+        set_control_enabled(limit_slider_, enabled);
+        set_control_enabled(set_limit_button_, enabled);
         update_pending_display();
-        InvalidateRect(window_, nullptr, FALSE);
     }
 
     void set_slider_to_pending() {
@@ -738,15 +743,6 @@ private:
         request_failed_ = true;
         restore_pending_to_remembered();
         update_controls();
-        repaint_window();
-    }
-
-    void repaint_window() {
-        RedrawWindow(
-            window_,
-            nullptr,
-            nullptr,
-            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     }
 
     LRESULT handle_set_limit() {
@@ -817,19 +813,6 @@ private:
             return;
         }
 
-        if (yoga::is_experimental(ceiling, hysteresis)
-            && MessageBoxW(
-                window_,
-                L"This 40% or 60% preset still requires physical firmware "
-                L"behavior validation. The source utility baseline is 80/100 "
-                L"with a 5-point hysteresis.\n\nContinue with this preset?",
-                L"Physical validation required",
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
-            log(L"write.experimental.cancelled", L"user declined");
-            restore_after_failed_request();
-            return;
-        }
-
         refresh_compatibility();
         log(
             compatibility_.compatible
@@ -851,7 +834,6 @@ private:
         writing_ = true;
         request_failed_ = false;
         update_controls();
-        repaint_window();
         try {
             const auto request =
                 yoga::make_charge_request(ceiling, hysteresis);
@@ -917,16 +899,10 @@ private:
 
         writing_ = false;
         update_controls();
-        repaint_window();
-        MessageBoxW(
-            window_,
+        log(
+            L"ui.write.completed",
             std::format(
-                L"Requested {}% with a 5-point restart delta.\n\n"
-                L"This is the last successful request, not firmware "
-                L"readback.",
-                ceiling).c_str(),
-            L"Charge request sent",
-            MB_OK | MB_ICONINFORMATION);
+                L"inline success limit={}", ceiling));
     }
 
     bool log(
@@ -974,20 +950,50 @@ private:
         }
     }
 
+    void show_more_menu() {
+        HMENU menu = CreatePopupMenu();
+        if (menu == nullptr) {
+            return;
+        }
+        AppendMenuW(
+            menu, MF_STRING, kMenuRefresh, L"&Refresh");
+        AppendMenuW(
+            menu, MF_STRING, kMenuOpenLog, L"Open &log");
+        AppendMenuW(
+            menu, MF_STRING, kMenuAbout, L"&About");
+
+        RECT button{};
+        GetWindowRect(more_button_, &button);
+        SetForegroundWindow(window_);
+        const UINT selected = TrackPopupMenu(
+            menu,
+            TPM_LEFTALIGN | TPM_TOPALIGN
+                | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+            button.right,
+            button.bottom,
+            0,
+            window_,
+            nullptr);
+        DestroyMenu(menu);
+        PostMessageW(
+            window_,
+            WM_COMMAND,
+            MAKEWPARAM(selected, 0),
+            0);
+    }
+
     void show_about() {
         log(L"ui.about_opened", L"About requested", true);
         MessageBoxW(
             window_,
             std::format(
                 L"Yoga Battery Control\n\n"
-                L"Standalone elevated application. UAC is requested once at "
-                L"startup; writes then happen directly in this process. "
-                L"40/60/80/100 are fixed presets with hysteresis 5.\n\n"
-                L"Compatibility:\n{}\n"
-                L"40/5 and 60/5 still require physical firmware validation.\n\n"
+                L"Running as administrator; UAC is requested once at startup. "
+                L"40/60/80/100 are fixed with hysteresis 5.\n\n"
+                L"Compatibility: {}\n"
+                L"40/5 and 60/5 still require physical validation.\n\n"
                 L"The displayed charge limit is the last successful request, "
-                L"not firmware readback.\n\n"
-                L"Diagnostic log:\n{}",
+                L"not firmware readback.\n\nLog:\n{}",
                 compatibility_.reason,
                 diagnostic_log_.path()).c_str(),
             L"About Yoga Battery Control",
@@ -996,7 +1002,6 @@ private:
 
     HINSTANCE instance_;
     HWND window_ = nullptr;
-    HWND admin_line_ = nullptr;
     HWND telemetry_line_ = nullptr;
     HWND metrics_line_ = nullptr;
     HWND compatibility_line_ = nullptr;
@@ -1005,9 +1010,7 @@ private:
     HWND pending_line_ = nullptr;
     HWND limit_slider_ = nullptr;
     HWND set_limit_button_ = nullptr;
-    HWND refresh_button_ = nullptr;
-    HWND open_log_button_ = nullptr;
-    HWND about_button_ = nullptr;
+    HWND more_button_ = nullptr;
     HFONT font_ = nullptr;
     HFONT large_font_ = nullptr;
     HBRUSH background_brush_ = nullptr;

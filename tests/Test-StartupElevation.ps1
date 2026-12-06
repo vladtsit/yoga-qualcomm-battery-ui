@@ -4,7 +4,10 @@ param(
     [string] $Repository,
 
     [Parameter(Mandatory)]
-    [string] $Manifest
+    [string] $Manifest,
+
+    [Parameter(Mandatory)]
+    [string] $Icon
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,3 +48,26 @@ if ($cmakeText -notmatch 'target_link_libraries\(yoga_core_tests PRIVATE yoga_co
 }
 
 'Startup elevation and no-writer-child invariants passed.'
+
+$iconBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Icon).Path)
+$tooShort = $iconBytes.Length -lt 6
+$wrongImageCount = $iconBytes.Length -ge 6 `
+    -and [BitConverter]::ToUInt16($iconBytes, 4) -ne 8
+if ($tooShort -or $wrongImageCount) {
+    throw 'The generated ICO must contain the eight requested resolutions.'
+}
+
+$iconSizes = for ($index = 0; $index -lt 8; $index++) {
+    $entry = 6 + (16 * $index)
+    $width = if ($iconBytes[$entry] -eq 0) { 256 } else { $iconBytes[$entry] }
+    $height = if ($iconBytes[$entry + 1] -eq 0) { 256 } else { $iconBytes[$entry + 1] }
+    "$width`x$height"
+}
+$expectedSizes = @(
+    '16x16', '20x20', '24x24', '32x32',
+    '48x48', '64x64', '128x128', '256x256')
+if (($iconSizes -join ',') -ne ($expectedSizes -join ',')) {
+    throw "Unexpected ICO resolutions: $($iconSizes -join ',')."
+}
+
+'Multi-resolution icon invariants passed.'
