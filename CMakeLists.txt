@@ -70,9 +70,7 @@ target_include_directories(YogaBatteryControl PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(YogaBatteryControl PRIVATE
     yoga_core
     bcrypt
-    ole32
     powrprof
-    shell32
     uxtheme
 )
 target_link_options(
@@ -101,6 +99,13 @@ if(YOGA_BUILD_TESTS)
             -Repository "${CMAKE_CURRENT_SOURCE_DIR}"
             -Manifest "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryControl.manifest"
             -Icon "${YOGA_ICON_PATH}"
+    )
+    add_test(
+        NAME package_staging_safety
+        COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive
+            -ExecutionPolicy Bypass
+            -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/Test-PackageSafety.ps1"
+            -Repository "${CMAKE_CURRENT_SOURCE_DIR}"
     )
 endif()
 

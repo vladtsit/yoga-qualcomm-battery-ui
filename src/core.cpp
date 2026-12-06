@@ -52,12 +52,6 @@ bool is_accepted_registry_string_kind(const std::uint32_t kind) {
         || kind == kRegistryExpandStringType;
 }
 
-bool should_rotate_diagnostic_log(
-    const std::uint64_t current_bytes,
-    const std::uint64_t maximum_bytes) {
-    return maximum_bytes != 0 && current_bytes >= maximum_bytes;
-}
-
 std::optional<PresetValues> supported_preset_values(
     const int ceiling) {
     if (!supported_preset_index(ceiling)) {
@@ -112,17 +106,27 @@ std::wstring charge_limit_status(
     const std::optional<int> remembered,
     const int pending,
     const bool writing,
-    const bool request_failed) {
+    const bool request_failed,
+    const bool persistence_failed,
+    const bool has_pending_selection) {
     if (writing) {
         return std::format(L"Setting {}%…", pending);
     }
+    if (persistence_failed && remembered) {
+        return std::format(
+            L"Requested {}% this session — settings could not be saved",
+            *remembered);
+    }
     if (!remembered) {
-        return L"No limit request recorded";
+        return has_pending_selection
+            ? std::format(
+                L"Selected: {}% — press Set limit", pending)
+            : L"No limit request recorded";
     }
     if (request_failed) {
         return L"Last successful request unchanged";
     }
-    if (pending != *remembered) {
+    if (pending != *remembered || has_pending_selection) {
         return std::format(
             L"Pending: {}% — press Set limit", pending);
     }
@@ -146,6 +150,15 @@ WindowClientSize fixed_window_client_size(const unsigned int dpi) {
     return {
         scale(kFixedWindowLogicalWidth),
         scale(kFixedWindowLogicalHeight)};
+}
+
+RefreshPlan refresh_plan(
+    const bool explicit_refresh,
+    const bool write) {
+    return {
+        .telemetry = explicit_refresh || !write,
+        .compatibility = explicit_refresh || write,
+    };
 }
 
 ChargeRequest make_charge_request(const int ceiling, const int hysteresis) {

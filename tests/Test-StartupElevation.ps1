@@ -15,6 +15,10 @@ $repositoryPath = (Resolve-Path -LiteralPath $Repository).Path
 $manifestText = Get-Content -LiteralPath $Manifest -Raw
 $mainText = Get-Content -LiteralPath (Join-Path $repositoryPath 'src\main.cpp') -Raw
 $cmakeText = Get-Content -LiteralPath (Join-Path $repositoryPath 'CMakeLists.txt') -Raw
+$servicesText = Get-Content -LiteralPath (
+    Join-Path $repositoryPath 'src\windows_services.cpp') -Raw
+$servicesHeader = Get-Content -LiteralPath (
+    Join-Path $repositoryPath 'include\windows_services.h') -Raw
 $packageText = Get-Content -LiteralPath (
     Join-Path $repositoryPath 'scripts\Package-Release.ps1') -Raw
 
@@ -36,6 +40,18 @@ if ($manifestText -match 'requestedExecutionLevel level="asInvoker"') {
 }
 if ($mainText -match 'ShellExecuteExW|--apply|NIM_ADD|Shell_NotifyIconW') {
     throw 'The standalone application retained a tray or elevated-child writer path.'
+}
+$mainWritesDiagnostics =
+    $mainText -match 'WindowsDiagnosticLog|Open log|\.log|diagnostic_log_|ShellExecuteW'
+$servicesWriteDiagnostics =
+    $servicesText -match 'WindowsDiagnosticLog|YogaBatteryControl\.log'
+$headerWritesDiagnostics =
+    $servicesHeader -match 'WindowsDiagnosticLog'
+$writesDiagnostics = $mainWritesDiagnostics `
+    -or $servicesWriteDiagnostics `
+    -or $headerWritesDiagnostics
+if ($writesDiagnostics) {
+    throw 'The application must not contain logging or a log-viewer path.'
 }
 if ($mainText -match 'WS_OVERLAPPEDWINDOW|WS_THICKFRAME|WS_MAXIMIZEBOX') {
     throw 'The standalone application window must remain non-resizable and non-maximizable.'

@@ -81,18 +81,6 @@ void test_validation_and_request() {
     expect(
         !yoga::is_accepted_registry_string_kind(7),
         "REG_MULTI_SZ is rejected");
-    expect(
-        !yoga::should_rotate_diagnostic_log(511, 512),
-        "diagnostic log stays active below its bound");
-    expect(
-        yoga::should_rotate_diagnostic_log(512, 512),
-        "diagnostic log rotates at its bound");
-    expect(
-        yoga::should_rotate_diagnostic_log(513, 512),
-        "diagnostic log rotates above its bound");
-    expect(
-        !yoga::should_rotate_diagnostic_log(4096, 0),
-        "zero maximum cannot rotate a diagnostic log");
     const auto preset40 = yoga::supported_preset_values(40);
     const auto preset60 = yoga::supported_preset_values(60);
     const auto preset80 = yoga::supported_preset_values(80);
@@ -139,39 +127,64 @@ void test_validation_and_request() {
         "zero remains 0.0");
     expect(
         yoga::charge_limit_status(
-            std::nullopt, 80, false, false)
+            std::nullopt, 80, false, false, false, false)
             == L"No limit request recorded",
         "missing remembered request has an honest status");
     expect(
         yoga::charge_limit_status(
-            80, 60, false, false)
+            80, 60, false, false, false, false)
             == L"Pending: 60% — press Set limit",
         "changed slider is pending until Set limit");
     expect(
         yoga::charge_limit_status(
-            80, 80, true, false)
+            80, 80, true, false, false, false)
             == L"Setting 80%…",
         "synchronous request reports Setting");
     expect(
         yoga::charge_limit_status(
-            80, 60, false, false)
+            80, 60, false, false, false, true)
             == L"Pending: 60% — press Set limit",
         "pending state is distinct from remembered state");
     expect(
         yoga::charge_limit_status(
-            80, 80, false, false)
+            80, 80, false, false, false, false)
             == L"Last successful request • no firmware readback",
         "successful save shows remembered limit without Pending");
     expect(
         yoga::charge_limit_status(
-            80, 80, false, true)
+            80, 80, false, true, false, false)
             == L"Last successful request unchanged",
         "failed write reports unchanged remembered state");
     expect(
         yoga::charge_limit_status(
-            std::nullopt, 60, false, true)
+            std::nullopt, 60, false, true, false, false)
             == L"No limit request recorded",
         "failed first write does not invent a remembered request");
+    expect(
+        yoga::charge_limit_status(
+            std::nullopt, 60, false, false, false, true)
+            == L"Selected: 60% — press Set limit",
+        "first-use movement has explicit selected feedback");
+    expect(
+        yoga::charge_limit_status(
+            60, 60, false, false, true, false)
+            == L"Requested 60% this session — settings could not be saved",
+        "persistence failure keeps successful request in session");
+    const auto timer_refresh =
+        yoga::refresh_plan(false, false);
+    expect(
+        timer_refresh.telemetry && !timer_refresh.compatibility,
+        "timer refresh reads telemetry without hashing compatibility");
+    const auto explicit_refresh =
+        yoga::refresh_plan(true, false);
+    expect(
+        explicit_refresh.telemetry && explicit_refresh.compatibility,
+        "explicit refresh reads telemetry and compatibility once");
+    const auto write_refresh =
+        yoga::refresh_plan(false, true);
+    expect(
+        !write_refresh.telemetry && write_refresh.compatibility,
+        "write refresh checks compatibility exactly once without telemetry");
     expect(
         yoga::control_surface_for_y(yoga::kTelemetryValueY)
             == yoga::ControlSurface::card

@@ -4,7 +4,6 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <dwmapi.h>
-#include <shellapi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +16,6 @@
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "dwmapi.lib")
-#pragma comment(lib, "shell32.lib")
 
 namespace {
 
@@ -33,8 +31,7 @@ constexpr int kIdLimitSlider = 1001;
 constexpr int kIdSetLimit = 1002;
 constexpr int kIdMore = 1003;
 constexpr int kMenuRefresh = 2001;
-constexpr int kMenuOpenLog = 2002;
-constexpr int kMenuAbout = 2003;
+constexpr int kMenuAbout = 2002;
 
 void set_control_text(HWND control, const std::wstring_view text) {
     if (control == nullptr) {
@@ -197,22 +194,12 @@ public:
             return false;
         }
 
-        log(
-            settings_store_.clear_legacy_startup_entry()
-                ? L"legacy.startup.cleaned"
-                : L"legacy.startup.cleanup_failed",
-            L"per-user Run entry");
+        settings_store_.clear_legacy_startup_entry();
         settings_ = settings_store_.load();
+        session_limit_ = settings_.last_ceiling;
         pending_limit_ = settings_.last_ceiling.value_or(80);
         set_slider_to_pending();
-        refresh();
-        log(
-            L"app.started",
-            std::format(
-                L"mode=standalone elevated=true compatibility={} "
-                L"reason={}",
-                compatibility_.compatible ? L"pass" : L"fail",
-                compatibility_.reason));
+        explicit_refresh();
         return true;
     }
 
@@ -276,10 +263,7 @@ private:
             case kIdSetLimit:
                 return handle_set_limit();
             case kMenuRefresh:
-                refresh();
-                return 0;
-            case kMenuOpenLog:
-                open_log();
+                explicit_refresh();
                 return 0;
             case kMenuAbout:
                 show_about();
@@ -299,11 +283,11 @@ private:
             break;
         case WM_TIMER:
             if (wparam == kRefreshTimer) {
-                refresh();
+                refresh_telemetry_only();
             }
             return 0;
         case WM_POWERBROADCAST:
-            refresh();
+            refresh_telemetry_only();
             return TRUE;
         case WM_DPICHANGED: {
             const auto* suggested =
@@ -658,9 +642,30 @@ private:
             registry, hasher, yoga::windows_directory());
     }
 
-    void refresh() {
+    void refresh_telemetry_only() {
         telemetry_ = telemetry_provider_.read();
-        refresh_compatibility();
+        update_controls();
+    }
+
+    void explicit_refresh() {
+        const auto plan = yoga::refresh_plan(true, false);
+        if (plan.telemetry) {
+            telemetry_ = telemetry_provider_.read();
+        }
+        if (plan.compatibility) {
+            refresh_compatibility();
+        }
+        update_controls();
+    }
+
+    void refresh_compatibility_for_write() {
+        const auto plan = yoga::refresh_plan(false, true);
+        if (plan.telemetry) {
+            telemetry_ = telemetry_provider_.read();
+        }
+        if (plan.compatibility) {
+            refresh_compatibility();
+        }
         update_controls();
     }
 
@@ -701,8 +706,8 @@ private:
         set_control_text(metrics_line_, metrics);
         set_control_text(
             limit_line_,
-            settings_.last_ceiling
-                ? std::format(L"{}%", *settings_.last_ceiling)
+            session_limit_
+                ? std::format(L"{}%", *session_limit_)
                 : L"—");
 
         const bool enabled = compatibility_.compatible && !writing_;
@@ -727,6 +732,8 @@ private:
         pending_limit_ =
             yoga::supported_preset_ceiling(position).value_or(80);
         request_failed_ = false;
+        has_pending_selection_ = true;
+        persistence_failed_ = false;
         update_pending_display();
     }
 
@@ -734,14 +741,18 @@ private:
         set_control_text(
             pending_line_,
             yoga::charge_limit_status(
-                settings_.last_ceiling,
+                session_limit_,
                 pending_limit_,
                 writing_,
-                request_failed_));
+                request_failed_,
+                persistence_failed_,
+                has_pending_selection_));
     }
 
     void restore_pending_to_remembered() {
-        pending_limit_ = settings_.last_ceiling.value_or(80);
+        pending_limit_ = session_limit_.value_or(80);
+        has_pending_selection_ = false;
+        persistence_failed_ = false;
         set_slider_to_pending();
         update_pending_display();
     }
@@ -754,24 +765,15 @@ private:
 
     LRESULT handle_set_limit() {
         if (writing_) {
-            log(L"ui.set_limit.ignored", L"write already active");
             return 0;
         }
         update_pending_from_slider();
         const auto preset =
             yoga::supported_preset_values(pending_limit_);
         if (!preset) {
-            log(L"ui.set_limit.invalid", std::format(
-                L"limit={}", pending_limit_));
             restore_pending_to_remembered();
             return 0;
         }
-        log(
-            L"ui.set_limit",
-            std::format(
-                L"limit={} hysteresis={}",
-                preset->ceiling,
-                preset->hysteresis));
         update_pending_display();
         write_preset(preset->ceiling, preset->hysteresis);
         return 0;
@@ -781,7 +783,6 @@ private:
         const auto validation =
             yoga::validate_supported_charge_values(ceiling, hysteresis);
         if (!validation.valid) {
-            log(L"write.validation.failed", validation.message);
             MessageBoxW(
                 window_,
                 validation.message.c_str(),
@@ -791,7 +792,6 @@ private:
             return;
         }
         if (!yoga::is_process_elevated()) {
-            log(L"write.elevation.failed", L"token is not elevated");
             MessageBoxW(
                 window_,
                 L"The process is no longer elevated. No charge request was "
@@ -802,30 +802,7 @@ private:
             return;
         }
 
-        refresh();
-        log(
-            compatibility_.compatible
-                ? L"write.compatibility.passed"
-                : L"write.compatibility.failed",
-            compatibility_.reason);
-        if (!compatibility_.compatible) {
-            MessageBoxW(
-                window_,
-                L"Preset writing is disabled because the strict hardware, "
-                L"BIOS, driver path, or driver hash check failed. No request "
-                L"was sent. See Open log for diagnostics.",
-                L"Compatibility check failed",
-                MB_OK | MB_ICONWARNING);
-            restore_after_failed_request();
-            return;
-        }
-
-        refresh_compatibility();
-        log(
-            compatibility_.compatible
-                ? L"write.compatibility.final_passed"
-                : L"write.compatibility.final_failed",
-            compatibility_.reason);
+        refresh_compatibility_for_write();
         if (!compatibility_.compatible) {
             update_controls();
             restore_after_failed_request();
@@ -844,117 +821,54 @@ private:
         try {
             const auto request =
                 yoga::make_charge_request(ceiling, hysteresis);
-            log(
-                L"driver.request.validated",
-                std::format(
-                    L"size={} limit={} hysteresis={}",
-                    sizeof(request),
-                    ceiling,
-                    hysteresis));
-            yoga::WindowsDeviceWriter writer(
-                [&](const std::wstring_view stage,
-                    const std::wstring_view detail) {
-                    log(stage, detail);
-                });
+            yoga::WindowsDeviceWriter writer;
             writer.write_charge_request(request);
         } catch (const std::exception& error) {
             std::string narrow(error.what());
-            log(
-                L"driver.write.failed",
-                std::wstring(narrow.begin(), narrow.end()));
             writing_ = false;
             restore_after_failed_request();
             MessageBoxW(
                 window_,
                 std::format(
                     L"The charge request failed. No remembered limit was "
-                    L"updated.\n\n{}\n\nSee Open log for diagnostics.",
+                    L"updated.\n\n{}",
                     std::wstring(narrow.begin(), narrow.end())).c_str(),
                 L"Charge request failed",
                 MB_OK | MB_ICONERROR);
             return;
         }
 
-        log(
-            L"driver.write.completed",
-            std::format(L"limit={} hysteresis={}", ceiling, hysteresis));
         auto updated_settings = settings_;
         updated_settings.last_ceiling = ceiling;
         updated_settings.last_hysteresis = hysteresis;
         if (!settings_store_.save(updated_settings)) {
-            log(
-                L"last_request.save_failed",
-                L"request succeeded; remembered value was not updated");
             writing_ = false;
-            restore_after_failed_request();
+            session_limit_ = ceiling;
+            pending_limit_ = ceiling;
+            has_pending_selection_ = false;
+            request_failed_ = false;
+            persistence_failed_ = true;
+            update_controls();
             MessageBoxW(
                 window_,
                 L"The driver completed the request, but the last-successful "
-                L"value could not be persisted. The prior remembered value "
-                L"remains unchanged; no firmware readback is available.",
+                L"value could not be persisted. This session shows the "
+                L"requested limit until the app exits. No firmware readback "
+                L"is available.",
                 L"Setting not persisted",
                 MB_OK | MB_ICONWARNING);
             return;
         } else {
             settings_ = updated_settings;
+            session_limit_ = ceiling;
             pending_limit_ = ceiling;
             request_failed_ = false;
-            log(
-                L"last_request.saved",
-                std::format(L"limit={} hysteresis={}", ceiling, hysteresis));
+            persistence_failed_ = false;
+            has_pending_selection_ = false;
         }
 
         writing_ = false;
         update_controls();
-        log(
-            L"ui.write.completed",
-            std::format(
-                L"inline success limit={}", ceiling));
-    }
-
-    bool log(
-        const std::wstring_view stage,
-        const std::wstring_view detail,
-        const bool notify = false) {
-        if (diagnostic_log_.write(stage, detail)) {
-            return true;
-        }
-        if (notify && !log_failure_reported_) {
-            log_failure_reported_ = true;
-            MessageBoxW(
-                window_,
-                std::format(
-                    L"Diagnostics could not be written (Win32 {}). "
-                    L"The action can continue, but diagnostics will be "
-                    L"unavailable.\n\nExpected log path:\n{}",
-                    diagnostic_log_.last_error(),
-                    diagnostic_log_.path()).c_str(),
-                L"Diagnostic log unavailable",
-                MB_OK | MB_ICONWARNING);
-        }
-        return false;
-    }
-
-    void open_log() {
-        if (!log(L"ui.open_log", L"Open log requested", true)) {
-            return;
-        }
-        const auto path = diagnostic_log_.path();
-        const auto result = reinterpret_cast<INT_PTR>(
-            ShellExecuteW(
-                window_, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
-        if (result <= 32) {
-            log(
-                L"log.open_failed",
-                std::format(L"ShellExecute={}", result));
-            MessageBoxW(
-                window_,
-                std::format(
-                    L"The diagnostic log could not be opened.\n\n{}",
-                    path).c_str(),
-                L"Open log failed",
-                MB_OK | MB_ICONERROR);
-        }
     }
 
     void show_more_menu() {
@@ -964,8 +878,6 @@ private:
         }
         AppendMenuW(
             menu, MF_STRING, kMenuRefresh, L"&Refresh");
-        AppendMenuW(
-            menu, MF_STRING, kMenuOpenLog, L"Open &log");
         AppendMenuW(
             menu, MF_STRING, kMenuAbout, L"&About");
 
@@ -990,7 +902,6 @@ private:
     }
 
     void show_about() {
-        log(L"ui.about_opened", L"About requested", true);
         MessageBoxW(
             window_,
             std::format(
@@ -1000,9 +911,8 @@ private:
                 L"Compatibility: {}\n"
                 L"40/5 and 60/5 still require physical validation.\n\n"
                 L"The displayed charge limit is the last successful request, "
-                L"not firmware readback.\n\nLog:\n{}",
-                compatibility_.reason,
-                diagnostic_log_.path()).c_str(),
+                L"not firmware readback.",
+                compatibility_.reason).c_str(),
             L"About Yoga Battery Control",
             MB_OK | MB_ICONINFORMATION);
     }
@@ -1025,13 +935,14 @@ private:
     COLORREF card_brush_color_ = RGB(0, 0, 0);
     std::unordered_map<HWND, yoga::ControlSurface> control_surface_;
     bool dark_mode_ = system_uses_dark_mode();
-    bool log_failure_reported_ = false;
     bool writing_ = false;
     bool request_failed_ = false;
+    bool persistence_failed_ = false;
+    bool has_pending_selection_ = false;
     int pending_limit_ = 80;
+    std::optional<int> session_limit_;
     yoga::WindowsTelemetryProvider telemetry_provider_;
     yoga::UserSettingsStore settings_store_;
-    yoga::WindowsDiagnosticLog diagnostic_log_;
     yoga::UserSettings settings_;
     yoga::Telemetry telemetry_;
     yoga::CompatibilityDecision compatibility_;

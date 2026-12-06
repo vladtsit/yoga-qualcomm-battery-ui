@@ -3,7 +3,6 @@
 #include "yoga_core.h"
 
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -30,36 +29,11 @@ public:
 
 class WindowsDeviceWriter final : public IDeviceWriter {
 public:
-    using StageCallback =
-        std::function<void(std::wstring_view, std::wstring_view)>;
-
-    explicit WindowsDeviceWriter(StageCallback callback = {});
     void write_charge_request(const ChargeRequest& request) override;
-
-private:
-    StageCallback stage_callback_;
 };
 
 std::wstring windows_directory();
 bool is_process_elevated();
-
-class WindowsDiagnosticLog {
-public:
-    WindowsDiagnosticLog();
-
-    bool write(std::wstring_view stage, std::wstring_view detail);
-    std::wstring path() const;
-    unsigned long last_error() const;
-
-private:
-    bool ensure_directory();
-    bool rotate_if_needed();
-
-    std::wstring directory_;
-    std::wstring path_;
-    std::wstring old_path_;
-    unsigned long last_error_ = 0;
-};
 
 struct UserSettings {
     std::optional<int> last_ceiling;

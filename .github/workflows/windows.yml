@@ -87,11 +87,12 @@ jobs:
 
           - The public UI and writer accept only 40/5, 60/5, 80/5, and 100/5.
           - v0.2.0 is a standalone elevated application: one UAC prompt at startup, no tray or repeated write prompts.
-          - v0.2.1 is named Yoga Battery Control; the executable, package, log, and settings namespace use the new name.
+          - v0.2.1 is named Yoga Battery Control; the executable, package, and settings namespace use the new name.
           - v0.2.2 fixes transparent-static ghost text during slider and successful-write repaint.
           - v0.2.3 uses a fixed, DPI-scaled non-resizable window with no maximize control or excess bottom space.
           - v0.2.4 adds a multi-resolution icon, removes success/40-60 modals, and avoids full-window timer repainting.
           - v0.2.5 removes duplicate charge-state copy and compacts the two-card layout.
+          - v0.2.6 performs no diagnostic-file output and keeps only per-user requested settings.
           - The four-stop slider only selects a pending value; Set limit performs the direct write and clears Pending immediately after a successful save.
           - 80/5 and 100/5 are the source-utility baseline; 40/5 and 60/5 require physical firmware behavior validation.
           - There is no firmware readback; the UI stores and reports only the last requested values.

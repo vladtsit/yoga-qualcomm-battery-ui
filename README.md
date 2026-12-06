@@ -34,13 +34,24 @@ line only when unsupported; there is no reserved hidden row. Card geometry and
 control coordinates now share the same constants used by painting and DPI
 surface classification.
 
+## v0.2.6 focused output and reliability
+
+Version 0.2.6 removes all diagnostic-file output and the related viewer UI. The
+application writes only the requested per-user settings values. Five-second
+telemetry refreshes no longer hash the driver; explicit Refresh updates
+telemetry and checks compatibility once, while Set limit performs one fresh
+compatibility check immediately before the write. If registry persistence
+fails after a successful device request, the new limit remains visible for the
+current session and is labeled as not saved. First use now distinguishes an
+unrecorded state from a moved slider selection.
+
 ## v0.2.4 final UI polish
 
 Version 0.2.4 uses a crisp multi-resolution Windows ICO with 16 through 256
 pixel images and removes avoidable workflow noise. A successful Set limit
 updates inline (`Setting N%…` to the remembered limit) without a success modal.
 The 40/60 physical-validation note remains in About and the manual matrix; it
-is not repeated as a confirmation dialog. Refresh, Open log, and About are
+is not repeated as a confirmation dialog. Refresh and About are
 available from the compact **More** menu.
 
 Routine telemetry updates now invalidate only controls whose text changed and
@@ -67,12 +78,10 @@ content area at 100%, 125%, 150%, and 200%.
 
 ## v0.2.1 name and UI polish
 
-Version 0.2.1 renames the product, executable, package, log, and settings
+Version 0.2.1 renames the product, executable, package, and settings
 namespace to **Yoga Battery Control**. Existing remembered settings from
 `HKCU\Software\YogaBatteryTray` are read once, written under
-`HKCU\Software\YogaBatteryControl`, and the legacy key is then removed. The old
-log folder is not deleted; new logs use
-`%LOCALAPPDATA%\YogaBatteryControl\YogaBatteryControl.log`.
+`HKCU\Software\YogaBatteryControl`, and the legacy key is then removed.
 
 The main surface is simplified to a battery status card and a charge-limit card.
 After dragging the four-stop slider, the state says
@@ -161,7 +170,7 @@ commands and require secure ACLs, tamper-resistant installation, and code
 signing. None of that is silently added to this portable build, and no blanket
 "always trusted" setting exists for an arbitrary unsigned portable executable.
 
-## Telemetry and diagnostics
+## Telemetry
 
 The window displays:
 
@@ -175,22 +184,9 @@ the readings. Unknown values are displayed as unavailable, not zero. Positive
 numbers have no leading `+`; negative discharging power retains `-`; an actual
 reported zero remains `0.0`.
 
-Privacy-safe diagnostics are stored at
-`%LOCALAPPDATA%\YogaBatteryControl\YogaBatteryControl.log`. The path is
-resolved with
-the Windows known-folder API so an elevated process uses the interactive user's
-per-user location. **Open log** and the normal window display that path.
-
-The log records timestamps, process/elevation state, selected preset, compatibility
-stages/reasons, Win32/device errors, and exit stages. It does not record serials,
-credentials, full registry dumps, device inventory, or sensitive environment
-data. It rotates at 512 KiB to one `YogaBatteryControl.log.old`. Log failures are
-reported explicitly and never cause a failed operation to be presented as a
-success.
-
-A successful request should include `ui.set_limit`, `write.compatibility.passed`,
-`driver.request.validated`, `driver.open.success`, `driver.write.success`, and
-`last_request.saved`.
+Compatibility and driver errors remain actionable in the UI through concise
+failure dialogs and About details. No serials, credentials, registry dumps,
+environment data, or diagnostic files are collected or persisted.
 
 ## Portable release
 
@@ -227,7 +223,7 @@ cmake --build build-arm64 --config Release
 ```
 
 CTest covers the four-preset allowlist, fixed delta, request/ABI sizes, telemetry
-unknowns, strict compatibility decisions, log rotation, numeric display, and
+unknowns, strict compatibility decisions, numeric display, and
 startup-elevation invariants. The test executable links only the non-writing
 core library and does not receive the app's administrator manifest.
 
@@ -255,7 +251,6 @@ Lenovo 83ED with BIOS `NHCN62WW` and the exact driver path/hash above.
 | Slider move and Set limit success | Pending line changes once, Setting appears during the direct request, and Last successful appears without a modal. |
 | 40/5 and 60/5 interaction | No extra confirmation dialog; physical behavior still must be observed before relying on these presets. |
 | Loss or rejection of elevation | Startup is blocked; no unelevated fallback or device request occurs. |
-| Open log and rotation | Per-user log opens; current and one `.old` file remain bounded at 512 KiB. |
 | UAC policy and device behavior | UAC occurs only at startup; unsupported values and raw device calls remain unavailable. |
 
 If an exact supported machine behaves unexpectedly, stop further charge requests.

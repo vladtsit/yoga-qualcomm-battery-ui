@@ -21,7 +21,6 @@ inline constexpr std::uint32_t kDeviceIoControlCode = 0x80092044U;
 inline constexpr std::wstring_view kDevicePath = L"\\\\.\\Global\\QCOMBATTMGR";
 inline constexpr std::uint32_t kRegistryStringType = 1;
 inline constexpr std::uint32_t kRegistryExpandStringType = 2;
-inline constexpr std::uint64_t kMaxDiagnosticLogBytes = 512 * 1024;
 inline constexpr std::array<int, 4> kSupportedChargeCeilings = {
     40, 60, 80, 100};
 inline constexpr unsigned int kFixedWindowLogicalWidth = 480;
@@ -102,9 +101,6 @@ struct PresetValues {
 ValidationResult validate_supported_charge_values(int ceiling, int hysteresis);
 bool is_experimental(int ceiling, int hysteresis);
 bool is_accepted_registry_string_kind(std::uint32_t kind);
-bool should_rotate_diagnostic_log(
-    std::uint64_t current_bytes,
-    std::uint64_t maximum_bytes);
 std::optional<PresetValues> supported_preset_values(int ceiling);
 std::optional<std::size_t> supported_preset_index(int ceiling);
 std::optional<int> supported_preset_ceiling(std::size_t index);
@@ -114,10 +110,17 @@ std::wstring charge_limit_status(
     std::optional<int> remembered,
     int pending,
     bool writing,
-    bool request_failed);
+    bool request_failed,
+    bool persistence_failed,
+    bool has_pending_selection);
 ControlSurface control_surface_for_y(int top_dip);
 WindowClientSize fixed_window_client_size(unsigned int dpi);
 ChargeRequest make_charge_request(int ceiling, int hysteresis);
+struct RefreshPlan {
+    bool telemetry = false;
+    bool compatibility = false;
+};
+RefreshPlan refresh_plan(bool explicit_refresh, bool write);
 
 enum class BatteryState {
     unavailable,
