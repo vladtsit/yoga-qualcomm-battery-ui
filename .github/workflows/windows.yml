@@ -79,9 +79,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          $notes = @"
+          ## Pre-release validation notice
+
+          Physical firmware behavior still requires validation on an exact Lenovo 83ED with BIOS NHCN62WW and the analyzed qcpmicglink driver. Follow the [physical validation matrix](https://github.com/vladtsit/yoga-qualcomm-battery-ui/blob/$env:RELEASE_TAG/README.md#physical-validation-still-required) before relying on this pre-release.
+
+          - Non-80/100 ceilings and non-5 hysteresis values are experimental.
+          - There is no firmware readback; the UI stores and reports only the last requested values.
+          - The portable ARM64 executable is unsigned, so SmartScreen or organizational policy may warn or block it.
+          "@
           gh release view "$env:RELEASE_TAG" >$null 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release upload "$env:RELEASE_TAG" dist/* --clobber
+            gh release edit "$env:RELEASE_TAG" --prerelease --notes "$notes"
           } else {
-            gh release create "$env:RELEASE_TAG" dist/* --verify-tag --title "$env:RELEASE_TAG"
+            gh release create "$env:RELEASE_TAG" dist/* --verify-tag --title "$env:RELEASE_TAG" --prerelease --notes "$notes"
           }
