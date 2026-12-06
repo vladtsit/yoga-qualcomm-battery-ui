@@ -1,0 +1,264 @@
+#include "yoga_core.h"
+
+#include <iostream>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+namespace {
+
+int failures = 0;
+
+void expect(const bool condition, const std::string_view message) {
+    if (!condition) {
+        std::cerr << "FAIL: " << message << '\n';
+        ++failures;
+    }
+}
+
+class FakeRegistry final : public yoga::IRegistryReader {
+public:
+    std::optional<std::wstring> read_machine_string(
+        const std::wstring_view key,
+        const std::wstring_view value) override {
+        const auto found =
+            values.find(std::wstring(key) + L"|" + std::wstring(value));
+        return found == values.end()
+            ? std::nullopt
+            : std::optional<std::wstring>{found->second};
+    }
+
+    std::unordered_map<std::wstring, std::wstring> values;
+};
+
+class FakeHasher final : public yoga::IFileHasher {
+public:
+    std::optional<std::wstring> sha256_file(
+        const std::wstring_view path) override {
+        ++calls;
+        last_path = path;
+        return hash;
+    }
+
+    int calls = 0;
+    std::wstring last_path;
+    std::optional<std::wstring> hash =
+        std::wstring(yoga::kExpectedDriverSha256);
+};
+
+FakeRegistry supported_registry() {
+    FakeRegistry registry;
+    const std::wstring bios_key =
+        L"HARDWARE\\DESCRIPTION\\System\\BIOS";
+    const std::wstring driver_key =
+        L"SYSTEM\\CurrentControlSet\\Services\\qcpmicglink";
+    registry.values[bios_key + L"|SystemManufacturer"] = L"LENOVO";
+    registry.values[bios_key + L"|SystemProductName"] = L"83ED";
+    registry.values[bios_key + L"|BIOSVersion"] =
+        std::wstring(yoga::kExpectedBios);
+    registry.values[driver_key + L"|ImagePath"] =
+        std::wstring(yoga::kExpectedDriverImage);
+    return registry;
+}
+
+void test_validation_and_request() {
+    expect(
+        yoga::validate_charge_values(80, 5).valid,
+        "80/5 is valid");
+    expect(
+        yoga::validate_charge_values(100, 5).valid,
+        "100/5 is valid");
+    expect(
+        !yoga::validate_charge_values(1, 1).valid,
+        "hysteresis must be smaller than ceiling");
+    expect(
+        yoga::validate_charge_values(2, 1).valid,
+        "minimum valid custom range");
+    expect(
+        !yoga::validate_charge_values(101, 5).valid,
+        "ceiling above 100 is rejected");
+    expect(
+        !yoga::validate_charge_values(80, 21).valid,
+        "hysteresis above 20 is rejected");
+    expect(!yoga::is_experimental(80, 5), "80/5 is verified");
+    expect(!yoga::is_experimental(100, 5), "100/5 is verified");
+    expect(
+        yoga::is_experimental(90, 5),
+        "custom ceiling is experimental");
+    expect(
+        yoga::is_experimental(80, 3),
+        "custom hysteresis is experimental");
+
+    const auto request = yoga::make_charge_request(80, 7);
+    expect(
+        sizeof(yoga::SystemPowerStatusLayout) == 12,
+        "SYSTEM_POWER_STATUS layout is 12 bytes");
+    expect(
+        sizeof(yoga::SystemBatteryStateLayout) == 32,
+        "SYSTEM_BATTERY_STATE layout is 32 bytes");
+    expect(sizeof(request) == 12, "request structure is 12 bytes");
+    expect(request.enabled == 1, "request enables charge control");
+    expect(request.target_ceiling == 80, "request includes ceiling");
+    expect(request.restart_delta == 7, "request includes restart delta");
+}
+
+void test_parsing() {
+    expect(yoga::parse_positive_decimal(L"0") == 0, "zero parses");
+    expect(yoga::parse_positive_decimal(L"100") == 100, "decimal parses");
+    expect(!yoga::parse_positive_decimal(L""), "empty input fails");
+    expect(!yoga::parse_positive_decimal(L"-1"), "negative input fails");
+    expect(!yoga::parse_positive_decimal(L"8x"), "non-numeric fails");
+    expect(
+        !yoga::parse_positive_decimal(L"999999999999999"),
+        "overflow fails");
+
+    expect(
+        yoga::parse_command_line({}).mode
+            == yoga::ApplyArguments::Mode::normal,
+        "empty args select tray mode");
+    const auto apply = yoga::parse_command_line(
+        {L"--apply", L"--limit", L"80", L"--hysteresis", L"5"});
+    expect(
+        apply.mode == yoga::ApplyArguments::Mode::apply,
+        "apply arguments parse");
+    expect(
+        apply.ceiling == 80 && apply.hysteresis == 5,
+        "apply values parse");
+    expect(
+        yoga::parse_command_line({L"--apply", L"--limit", L"80"}).mode
+            == yoga::ApplyArguments::Mode::invalid,
+        "partial arguments fail closed");
+    expect(
+        yoga::parse_command_line({
+            L"--apply",
+            L"--limit",
+            L"80",
+            L"--hysteresis",
+            L"80"}).mode == yoga::ApplyArguments::Mode::invalid,
+        "invalid relation fails closed");
+}
+
+void test_telemetry_unknowns() {
+    yoga::RawTelemetry raw;
+    raw.ac_line_status = 255;
+    raw.battery_life_percent = 255;
+    raw.battery_present = true;
+    raw.rate_milliwatts = std::numeric_limits<std::int32_t>::min();
+    raw.remaining_milliwatt_hours =
+        std::numeric_limits<std::uint32_t>::max();
+    raw.estimated_seconds =
+        std::numeric_limits<std::uint32_t>::max();
+
+    const auto unknown = yoga::normalize_telemetry(raw);
+    expect(!unknown.adapter_connected, "unknown AC remains unavailable");
+    expect(!unknown.percentage, "unknown percent remains unavailable");
+    expect(!unknown.watts, "unknown watts remain unavailable");
+    expect(!unknown.remaining_wh, "unknown energy remains unavailable");
+    expect(!unknown.runtime_seconds, "unknown runtime remains unavailable");
+    expect(
+        unknown.state == yoga::BatteryState::unavailable,
+        "unknown state remains unavailable");
+
+    yoga::RawTelemetry partial;
+    partial.ac_line_status = 1;
+    partial.battery_life_percent = 67;
+    const auto partial_status = yoga::normalize_telemetry(partial);
+    expect(
+        partial_status.percentage == 67
+            && partial_status.adapter_connected == true,
+        "valid system status survives battery-state failure");
+    expect(
+        partial_status.state == yoga::BatteryState::unavailable,
+        "battery-state fields remain unavailable");
+
+    yoga::RawTelemetry live;
+    live.ac_line_status = 0;
+    live.battery_life_percent = 42;
+    live.battery_present = true;
+    live.charging = false;
+    live.discharging = true;
+    live.rate_milliwatts = -12345;
+    live.remaining_milliwatt_hours = 23456;
+    live.estimated_seconds = 3600;
+    const auto telemetry = yoga::normalize_telemetry(live);
+    expect(
+        telemetry.watts && *telemetry.watts == -12.345,
+        "signed discharging power is preserved");
+    expect(
+        telemetry.remaining_wh && *telemetry.remaining_wh == 23.456,
+        "remaining energy converts to Wh");
+    expect(
+        telemetry.runtime_seconds == 3600,
+        "valid runtime is preserved");
+    expect(
+        telemetry.state == yoga::BatteryState::discharging,
+        "discharge state is derived");
+}
+
+void test_compatibility() {
+    auto registry = supported_registry();
+    FakeHasher hasher;
+    expect(
+        yoga::check_compatibility(
+            registry, hasher, L"C:\\Windows").compatible,
+        "exact supported configuration is accepted");
+    expect(
+        hasher.last_path.ends_with(
+            L"qcpmicglink8380.inf_arm64_201a62abd5050d1f\\"
+            L"qcpmicglink8380.sys"),
+        "driver path resolves below Windows root");
+
+    const int calls_before_empty_root = hasher.calls;
+    expect(
+        !yoga::check_compatibility(registry, hasher, L"").compatible,
+        "empty Windows root is rejected");
+    expect(
+        hasher.calls == calls_before_empty_root,
+        "driver hashing does not run with an unresolved Windows root");
+
+    auto wrong_model = supported_registry();
+    wrong_model.values[
+        L"HARDWARE\\DESCRIPTION\\System\\BIOS|SystemProductName"] = L"OTHER";
+    expect(
+        !yoga::check_compatibility(
+            wrong_model, hasher, L"C:\\Windows").compatible,
+        "wrong model is rejected");
+
+    auto wrong_bios = supported_registry();
+    wrong_bios.values[
+        L"HARDWARE\\DESCRIPTION\\System\\BIOS|BIOSVersion"] = L"OTHER";
+    expect(
+        !yoga::check_compatibility(
+            wrong_bios, hasher, L"C:\\Windows").compatible,
+        "wrong BIOS is rejected");
+
+    auto wrong_path = supported_registry();
+    wrong_path.values[
+        L"SYSTEM\\CurrentControlSet\\Services\\qcpmicglink|ImagePath"] =
+        L"\\Other";
+    expect(
+        !yoga::check_compatibility(
+            wrong_path, hasher, L"C:\\Windows").compatible,
+        "wrong driver path is rejected");
+
+    hasher.hash = L"00000000";
+    expect(
+        !yoga::check_compatibility(
+            registry, hasher, L"C:\\Windows").compatible,
+        "wrong driver hash is rejected");
+}
+
+}  // namespace
+
+int main() {
+    test_validation_and_request();
+    test_parsing();
+    test_telemetry_unknowns();
+    test_compatibility();
+    if (failures != 0) {
+        return 1;
+    }
+    std::cout << "All core tests passed.\n";
+    return 0;
+}

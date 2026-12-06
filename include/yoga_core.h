@@ -1,0 +1,155 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace yoga {
+
+inline constexpr std::wstring_view kExpectedManufacturer = L"LENOVO";
+inline constexpr std::wstring_view kExpectedModelPrefix = L"83ED";
+inline constexpr std::wstring_view kExpectedBios = L"NHCN62WW";
+inline constexpr std::wstring_view kExpectedDriverImage =
+    L"\\SystemRoot\\System32\\DriverStore\\FileRepository\\"
+    L"qcpmicglink8380.inf_arm64_201a62abd5050d1f\\qcpmicglink8380.sys";
+inline constexpr std::wstring_view kExpectedDriverSha256 =
+    L"7C7FAE2426BD1C55DC62223BE321456BF8B5AFF7DB175B9645A0E69CCD8F748B";
+inline constexpr std::uint32_t kDeviceIoControlCode = 0x80092044U;
+inline constexpr std::wstring_view kDevicePath = L"\\\\.\\Global\\QCOMBATTMGR";
+
+struct SystemPowerStatusLayout {
+    std::uint8_t ACLineStatus;
+    std::uint8_t BatteryFlag;
+    std::uint8_t BatteryLifePercent;
+    std::uint8_t SystemStatusFlag;
+    std::uint32_t BatteryLifeTime;
+    std::uint32_t BatteryFullLifeTime;
+};
+
+struct SystemBatteryStateLayout {
+    std::uint8_t AcOnLine;
+    std::uint8_t BatteryPresent;
+    std::uint8_t Charging;
+    std::uint8_t Discharging;
+    std::uint8_t Spare1[3];
+    std::uint8_t Tag;
+    std::uint32_t MaxCapacity;
+    std::uint32_t RemainingCapacity;
+    std::int32_t Rate;
+    std::uint32_t EstimatedTime;
+    std::uint32_t DefaultAlert1;
+    std::uint32_t DefaultAlert2;
+};
+
+static_assert(
+    sizeof(SystemPowerStatusLayout) == 12,
+    "SYSTEM_POWER_STATUS must match the Windows ABI.");
+static_assert(
+    sizeof(SystemBatteryStateLayout) == 32,
+    "SYSTEM_BATTERY_STATE must match the Windows ABI.");
+
+struct ChargeRequest {
+    std::int32_t enabled;
+    std::int32_t target_ceiling;
+    std::int32_t restart_delta;
+};
+
+static_assert(sizeof(ChargeRequest) == 12, "The Qualcomm request must remain 12 bytes.");
+static_assert(alignof(ChargeRequest) == 4, "The Qualcomm request uses 32-bit fields.");
+
+struct ValidationResult {
+    bool valid = false;
+    std::wstring message;
+};
+
+ValidationResult validate_charge_values(int ceiling, int hysteresis);
+bool is_experimental(int ceiling, int hysteresis);
+std::optional<int> parse_positive_decimal(std::wstring_view text);
+ChargeRequest make_charge_request(int ceiling, int hysteresis);
+
+struct ApplyArguments {
+    enum class Mode {
+        normal,
+        apply,
+        invalid
+    };
+
+    Mode mode = Mode::normal;
+    int ceiling = 0;
+    int hysteresis = 0;
+    std::wstring error;
+};
+
+ApplyArguments parse_command_line(const std::vector<std::wstring>& arguments);
+
+enum class BatteryState {
+    unavailable,
+    not_present,
+    charging,
+    discharging,
+    idle,
+    charging_and_discharging
+};
+
+struct RawTelemetry {
+    std::optional<std::uint8_t> ac_line_status;
+    std::optional<std::uint8_t> battery_life_percent;
+    std::optional<bool> ac_on_line;
+    std::optional<bool> battery_present;
+    std::optional<bool> charging;
+    std::optional<bool> discharging;
+    std::optional<std::int32_t> rate_milliwatts;
+    std::optional<std::uint32_t> remaining_milliwatt_hours;
+    std::optional<std::uint32_t> estimated_seconds;
+};
+
+struct Telemetry {
+    std::optional<bool> adapter_connected;
+    BatteryState state = BatteryState::unavailable;
+    std::optional<int> percentage;
+    std::optional<double> watts;
+    std::optional<double> remaining_wh;
+    std::optional<std::uint32_t> runtime_seconds;
+};
+
+Telemetry normalize_telemetry(const RawTelemetry& raw);
+
+struct CompatibilityDecision {
+    bool compatible = false;
+    std::wstring reason;
+};
+
+class IRegistryReader {
+public:
+    virtual ~IRegistryReader() = default;
+    virtual std::optional<std::wstring> read_machine_string(
+        std::wstring_view key,
+        std::wstring_view value) = 0;
+};
+
+class IFileHasher {
+public:
+    virtual ~IFileHasher() = default;
+    virtual std::optional<std::wstring> sha256_file(std::wstring_view path) = 0;
+};
+
+class ITelemetryProvider {
+public:
+    virtual ~ITelemetryProvider() = default;
+    virtual Telemetry read() = 0;
+};
+
+class IDeviceWriter {
+public:
+    virtual ~IDeviceWriter() = default;
+    virtual void write_charge_request(const ChargeRequest& request) = 0;
+};
+
+CompatibilityDecision check_compatibility(
+    IRegistryReader& registry,
+    IFileHasher& hasher,
+    std::wstring_view windows_root);
+
+}  // namespace yoga

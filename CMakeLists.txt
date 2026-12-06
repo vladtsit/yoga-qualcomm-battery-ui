@@ -1,0 +1,96 @@
+cmake_minimum_required(VERSION 3.24)
+
+set(YOGA_RELEASE_VERSION "1.0.0" CACHE STRING "Release version (major.minor.patch)")
+if(NOT YOGA_RELEASE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "YOGA_RELEASE_VERSION must use major.minor.patch.")
+endif()
+
+project(YogaBatteryTray LANGUAGES CXX VERSION "${YOGA_RELEASE_VERSION}")
+
+if(NOT WIN32)
+    message(FATAL_ERROR "Yoga Battery Tray targets Windows.")
+endif()
+if(NOT MSVC)
+    message(FATAL_ERROR "Yoga Battery Tray requires the Visual Studio C++ toolchain.")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+option(YOGA_BUILD_TESTS "Build non-writing unit tests" ON)
+
+add_library(yoga_core STATIC
+    src/core.cpp
+)
+target_include_directories(yoga_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_options(yoga_core PRIVATE /W4 /WX /permissive- /utf-8)
+
+set(YOGA_ICON_PATH "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryTray.ico")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+execute_process(
+    COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive
+        -ExecutionPolicy Bypass
+        -File "${CMAKE_CURRENT_SOURCE_DIR}/resources/Generate-Icon.ps1"
+        -OutputPath "${YOGA_ICON_PATH}"
+    RESULT_VARIABLE YOGA_ICON_RESULT
+)
+if(NOT YOGA_ICON_RESULT EQUAL 0)
+    message(FATAL_ERROR "Could not generate the application icon.")
+endif()
+
+set(YOGA_RESOURCE_VERSION "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
+set(YOGA_ASSEMBLY_VERSION "${PROJECT_VERSION}.0")
+configure_file(
+    resources/app.rc.in
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/app.rc"
+    @ONLY
+)
+configure_file(
+    resources/YogaBatteryTray.manifest.in
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryTray.manifest"
+    @ONLY
+)
+
+add_executable(YogaBatteryTray WIN32
+    src/main.cpp
+    src/windows_services.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/app.rc"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/YogaBatteryTray.manifest"
+)
+target_compile_definitions(YogaBatteryTray PRIVATE
+    UNICODE
+    _UNICODE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+)
+target_compile_options(YogaBatteryTray PRIVATE /W4 /WX /permissive- /utf-8)
+target_include_directories(YogaBatteryTray PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(YogaBatteryTray PRIVATE
+    yoga_core
+    bcrypt
+    powrprof
+    uxtheme
+)
+target_link_options(YogaBatteryTray PRIVATE /DYNAMICBASE /NXCOMPAT)
+set_target_properties(YogaBatteryTray PROPERTIES
+    OUTPUT_NAME "YogaBatteryTray"
+)
+
+if(YOGA_BUILD_TESTS)
+    enable_testing()
+    add_executable(yoga_core_tests tests/core_tests.cpp)
+    target_compile_definitions(yoga_core_tests PRIVATE YOGA_TEST_BUILD=1)
+    target_compile_options(yoga_core_tests PRIVATE /W4 /WX /permissive- /utf-8)
+    target_link_libraries(yoga_core_tests PRIVATE yoga_core)
+    add_test(NAME yoga_core_tests COMMAND yoga_core_tests)
+endif()
+
+install(TARGETS YogaBatteryTray RUNTIME DESTINATION .)
+install(FILES
+    README.md
+    LICENSE
+    SECURITY.md
+    DESTINATION .
+)

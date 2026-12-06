@@ -1,0 +1,218 @@
+#include "yoga_core.h"
+
+#include <cwctype>
+#include <limits>
+#include <stdexcept>
+
+namespace yoga {
+namespace {
+
+constexpr std::wstring_view kBiosKey =
+    L"HARDWARE\\DESCRIPTION\\System\\BIOS";
+constexpr std::wstring_view kServiceKey =
+    L"SYSTEM\\CurrentControlSet\\Services\\qcpmicglink";
+
+std::wstring uppercase(std::wstring_view text) {
+    std::wstring result(text);
+    for (wchar_t& character : result) {
+        character = static_cast<wchar_t>(std::towupper(character));
+    }
+    return result;
+}
+
+bool starts_with(std::wstring_view text, std::wstring_view prefix) {
+    return text.size() >= prefix.size()
+        && text.substr(0, prefix.size()) == prefix;
+}
+
+}  // namespace
+
+ValidationResult validate_charge_values(const int ceiling, const int hysteresis) {
+    if (ceiling < 1 || ceiling > 100) {
+        return {false, L"Ceiling must be between 1% and 100%."};
+    }
+    if (hysteresis < 1 || hysteresis > 20) {
+        return {false, L"Hysteresis must be between 1 and 20 percentage points."};
+    }
+    if (hysteresis >= ceiling) {
+        return {false, L"Hysteresis must be smaller than the ceiling."};
+    }
+    return {true, L""};
+}
+
+bool is_experimental(const int ceiling, const int hysteresis) {
+    return (ceiling != 80 && ceiling != 100) || hysteresis != 5;
+}
+
+std::optional<int> parse_positive_decimal(std::wstring_view text) {
+    if (text.empty()) {
+        return std::nullopt;
+    }
+
+    int value = 0;
+    for (const wchar_t character : text) {
+        if (character < L'0' || character > L'9') {
+            return std::nullopt;
+        }
+        const int digit = character - L'0';
+        if (value > (std::numeric_limits<int>::max() - digit) / 10) {
+            return std::nullopt;
+        }
+        value = value * 10 + digit;
+    }
+    return value;
+}
+
+ChargeRequest make_charge_request(const int ceiling, const int hysteresis) {
+    if (!validate_charge_values(ceiling, hysteresis).valid) {
+        throw std::invalid_argument("Invalid charge request.");
+    }
+    return {
+        1,
+        static_cast<std::int32_t>(ceiling),
+        static_cast<std::int32_t>(hysteresis)};
+}
+
+ApplyArguments parse_command_line(const std::vector<std::wstring>& arguments) {
+    if (arguments.empty()) {
+        return {};
+    }
+    if (arguments.size() != 5
+        || arguments[0] != L"--apply"
+        || arguments[1] != L"--limit"
+        || arguments[3] != L"--hysteresis") {
+        return {
+            ApplyArguments::Mode::invalid,
+            0,
+            0,
+            L"Usage: YogaBatteryTray.exe --apply --limit N --hysteresis N"};
+    }
+
+    const auto ceiling = parse_positive_decimal(arguments[2]);
+    const auto hysteresis = parse_positive_decimal(arguments[4]);
+    if (!ceiling || !hysteresis) {
+        return {
+            ApplyArguments::Mode::invalid,
+            0,
+            0,
+            L"Charge arguments must be decimal integers."};
+    }
+
+    const auto validation = validate_charge_values(*ceiling, *hysteresis);
+    if (!validation.valid) {
+        return {ApplyArguments::Mode::invalid, 0, 0, validation.message};
+    }
+    return {ApplyArguments::Mode::apply, *ceiling, *hysteresis, L""};
+}
+
+Telemetry normalize_telemetry(const RawTelemetry& raw) {
+    Telemetry result;
+
+    if (raw.ac_line_status == 0) {
+        result.adapter_connected = false;
+    } else if (raw.ac_line_status == 1) {
+        result.adapter_connected = true;
+    } else if (raw.ac_on_line) {
+        result.adapter_connected = *raw.ac_on_line;
+    }
+    if (raw.battery_life_percent
+        && *raw.battery_life_percent <= 100) {
+        result.percentage = static_cast<int>(*raw.battery_life_percent);
+    }
+
+    if (!raw.battery_present) {
+        return result;
+    }
+    if (!*raw.battery_present) {
+        result.state = BatteryState::not_present;
+        return result;
+    }
+
+    const bool charging = raw.charging.value_or(false);
+    const bool discharging = raw.discharging.value_or(false);
+    if (charging && discharging) {
+        result.state = BatteryState::charging_and_discharging;
+    } else if (charging) {
+        result.state = BatteryState::charging;
+    } else if (discharging) {
+        result.state = BatteryState::discharging;
+    } else if (raw.charging && raw.discharging) {
+        result.state = BatteryState::idle;
+    }
+
+    if (raw.rate_milliwatts
+        && *raw.rate_milliwatts != std::numeric_limits<std::int32_t>::min()) {
+        result.watts = static_cast<double>(*raw.rate_milliwatts) / 1000.0;
+    }
+    if (raw.remaining_milliwatt_hours
+        && *raw.remaining_milliwatt_hours
+            != std::numeric_limits<std::uint32_t>::max()) {
+        result.remaining_wh =
+            static_cast<double>(*raw.remaining_milliwatt_hours) / 1000.0;
+    }
+    if (raw.estimated_seconds
+        && *raw.estimated_seconds != std::numeric_limits<std::uint32_t>::max()
+        && *raw.estimated_seconds > 0
+        && result.adapter_connected == false
+        && discharging) {
+        result.runtime_seconds = *raw.estimated_seconds;
+    }
+
+    return result;
+}
+
+CompatibilityDecision check_compatibility(
+    IRegistryReader& registry,
+    IFileHasher& hasher,
+    const std::wstring_view windows_root) {
+    const auto manufacturer =
+        registry.read_machine_string(kBiosKey, L"SystemManufacturer");
+    const auto model =
+        registry.read_machine_string(kBiosKey, L"SystemProductName");
+    const auto bios =
+        registry.read_machine_string(kBiosKey, L"BIOSVersion");
+
+    if (!manufacturer
+        || uppercase(*manufacturer) != kExpectedManufacturer
+        || !model
+        || !starts_with(*model, kExpectedModelPrefix)
+        || !bios
+        || *bios != kExpectedBios) {
+        return {false, L"Requires Lenovo 83ED with BIOS NHCN62WW."};
+    }
+
+    const auto image =
+        registry.read_machine_string(kServiceKey, L"ImagePath");
+    if (!image || *image != kExpectedDriverImage) {
+        return {false, L"Installed qcpmicglink driver path does not match."};
+    }
+
+    constexpr std::wstring_view kSystemRootPrefix = L"\\SystemRoot\\";
+    if (windows_root.empty()) {
+        return {false, L"Could not resolve the Windows directory."};
+    }
+    std::wstring driver_path(windows_root);
+    if (!driver_path.empty() && driver_path.back() != L'\\') {
+        driver_path.push_back(L'\\');
+    }
+    driver_path.append(
+        kExpectedDriverImage.substr(kSystemRootPrefix.size()));
+
+    const auto actual_hash = hasher.sha256_file(driver_path);
+    if (!actual_hash) {
+        return {
+            false,
+            L"Could not inspect the installed qcpmicglink driver."};
+    }
+    if (uppercase(*actual_hash) != kExpectedDriverSha256) {
+        return {
+            false,
+            L"Installed qcpmicglink driver SHA-256 does not match."};
+    }
+
+    return {
+        true,
+        L"Supported Lenovo 83ED hardware and exact driver."};
+}
+
+}  // namespace yoga
