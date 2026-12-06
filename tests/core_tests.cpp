@@ -141,8 +141,8 @@ void test_parsing() {
 
 void test_telemetry_unknowns() {
     yoga::RawTelemetry raw;
-    raw.ac_line_status = 255;
-    raw.battery_life_percent = 255;
+    raw.ac_line_status = std::uint8_t{255};
+    raw.battery_life_percent = std::uint8_t{255};
     raw.battery_present = true;
     raw.rate_milliwatts = std::numeric_limits<std::int32_t>::min();
     raw.remaining_milliwatt_hours =
@@ -161,8 +161,8 @@ void test_telemetry_unknowns() {
         "unknown state remains unavailable");
 
     yoga::RawTelemetry partial;
-    partial.ac_line_status = 1;
-    partial.battery_life_percent = 67;
+    partial.ac_line_status = std::uint8_t{1};
+    partial.battery_life_percent = std::uint8_t{67};
     const auto partial_status = yoga::normalize_telemetry(partial);
     expect(
         partial_status.percentage == 67
@@ -173,8 +173,8 @@ void test_telemetry_unknowns() {
         "battery-state fields remain unavailable");
 
     yoga::RawTelemetry live;
-    live.ac_line_status = 0;
-    live.battery_life_percent = 42;
+    live.ac_line_status = std::uint8_t{0};
+    live.battery_life_percent = std::uint8_t{42};
     live.battery_present = true;
     live.charging = false;
     live.discharging = true;
@@ -189,7 +189,7 @@ void test_telemetry_unknowns() {
         telemetry.remaining_wh && *telemetry.remaining_wh == 23.456,
         "remaining energy converts to Wh");
     expect(
-        telemetry.runtime_seconds == 3600,
+        telemetry.runtime_seconds == 3600U,
         "valid runtime is preserved");
     expect(
         telemetry.state == yoga::BatteryState::discharging,
